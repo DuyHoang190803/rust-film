@@ -664,6 +664,15 @@ export function VideoPlayerModal({
             )}
             <button
               type="button"
+              onClick={() => getCurrentWindow().minimize().catch(() => {})}
+              className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white cursor-pointer"
+              title="Thu nhỏ xuống thanh tác vụ"
+              aria-label="Thu nhỏ xuống thanh tác vụ"
+            >
+              <Minus className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
               onClick={toggleMiniPlayer}
               className="p-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white cursor-pointer"
               title="Mở rộng về cửa sổ thường"
