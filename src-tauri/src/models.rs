@@ -397,6 +397,8 @@ pub struct BrowseParams {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
     pub api_base_url: String,
+    #[serde(default)]
+    pub tmdb_api_key: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -438,10 +440,25 @@ pub struct FavoriteEntry {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UserRatingEntry {
+    pub media_key: String,
+    pub tmdb_id: Option<u64>,
+    pub imdb_id: Option<String>,
+    pub media_type: String,
+    pub title: String,
+    pub poster_url: Option<String>,
+    pub watched: bool,
+    pub user_rating: Option<u8>,
+    pub updated_at: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UserData {
     pub settings: AppSettings,
     pub history: Vec<WatchHistoryEntry>,
     pub favorites: Vec<FavoriteEntry>,
+    #[serde(default)]
+    pub ratings: HashMap<String, UserRatingEntry>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -450,6 +467,80 @@ pub struct ApiTestResult {
     pub normalized_url: String,
     pub latency_ms: u64,
     pub sample_count: usize,
+    pub error: Option<String>,
+}
+
+// ============================================================================
+// IMDb Public Dataset & TMDB Chart DTOs
+// ============================================================================
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ImdbRatingInfo {
+    pub tconst: String,
+    pub rating: f32,
+    pub votes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TmdbGenre {
+    pub id: u32,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TmdbChartParams {
+    pub chart: String,
+    pub page: Option<u32>,
+    pub genre_id: Option<u32>,
+    pub year: Option<u32>,
+    pub min_rating: Option<f32>,
+    pub sort_by: Option<String>,
+    pub query: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TmdbChartItem {
+    pub rank: u32,
+    pub tmdb_id: u64,
+    pub media_type: String,
+    pub title: String,
+    pub original_title: String,
+    pub overview: String,
+    pub poster_url: Option<String>,
+    pub backdrop_url: Option<String>,
+    pub year: Option<u32>,
+    pub release_date: Option<String>,
+    pub tmdb_rating: Option<f32>,
+    pub tmdb_votes: u64,
+    pub imdb_id: Option<String>,
+    pub imdb_rating: Option<f32>,
+    pub imdb_votes: Option<u64>,
+    pub genre_ids: Vec<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TmdbChartPage {
+    pub chart: String,
+    pub page: u32,
+    pub total_pages: u32,
+    pub total_results: u32,
+    pub items: Vec<TmdbChartItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TmdbResolveResult {
+    pub found: bool,
+    pub slug: Option<String>,
+    pub name: Option<String>,
+    pub origin_name: Option<String>,
+    pub matched_by: Option<String>,
+    pub candidates: Vec<MovieSummary>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TmdbTestResult {
+    pub ok: bool,
+    pub latency_ms: u64,
     pub error: Option<String>,
 }
 

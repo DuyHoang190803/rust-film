@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -6,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use url::Url;
 
 use crate::models::{
-    AppSettings, EpisodeProgress, FavoriteEntry, UserData, WatchHistoryEntry,
+    AppSettings, EpisodeProgress, FavoriteEntry, UserData, UserRatingEntry, WatchHistoryEntry,
 };
 
 pub const DEFAULT_API_BASE_URL: &str = "https://vsmov.com/api";
@@ -49,9 +50,11 @@ impl Default for UserData {
         Self {
             settings: AppSettings {
                 api_base_url: DEFAULT_API_BASE_URL.to_string(),
+                tmdb_api_key: String::new(),
             },
             history: Vec::new(),
             favorites: Vec::new(),
+            ratings: HashMap::new(),
         }
     }
 }
@@ -129,6 +132,18 @@ impl UserStore {
         let normalized = validate_and_normalize_base_url(raw_url)?;
         let mut guard = self.data.lock().unwrap();
         guard.settings.api_base_url = normalized;
+        self.persist_locked(&guard)?;
+        Ok(guard.clone())
+    }
+
+    pub fn get_tmdb_api_key(&self) -> String {
+        self.data.lock().unwrap().settings.tmdb_api_key.clone()
+    }
+
+    pub fn set_tmdb_api_key(&self, raw_key: &str) -> Result<UserData, String> {
+        let trimmed = raw_key.trim().to_string();
+        let mut guard = self.data.lock().unwrap();
+        guard.settings.tmdb_api_key = trimmed;
         self.persist_locked(&guard)?;
         Ok(guard.clone())
     }
@@ -258,6 +273,98 @@ impl UserStore {
         };
         self.persist_locked(&guard)?;
         Ok((added, guard.clone()))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_movie_rating(
+        &self,
+        media_key: String,
+        tmdb_id: Option<u64>,
+        imdb_id: Option<String>,
+        media_type: String,
+        title: String,
+        poster_url: Option<String>,
+        rating: Option<u8>,
+    ) -> Result<UserData, String> {
+        let clean_key = media_key.trim().to_string();
+        if clean_key.is_empty() {
+            return Err("media_key không được để trống.".to_string());
+        }
+        let clamped_rating = rating.map(|r| r.clamp(1, 10));
+        let now = now_epoch_secs();
+
+        let mut guard = self.data.lock().unwrap();
+        let existing_watched = guard
+            .ratings
+            .get(&clean_key)
+            .map(|r| r.watched)
+            .unwrap_or(false);
+
+        if clamped_rating.is_none() && !existing_watched {
+            guard.ratings.remove(&clean_key);
+        } else {
+            let watched = existing_watched || clamped_rating.is_some();
+            guard.ratings.insert(
+                clean_key.clone(),
+                UserRatingEntry {
+                    media_key: clean_key,
+                    tmdb_id,
+                    imdb_id,
+                    media_type,
+                    title,
+                    poster_url,
+                    watched,
+                    user_rating: clamped_rating,
+                    updated_at: now,
+                },
+            );
+        }
+
+        self.persist_locked(&guard)?;
+        Ok(guard.clone())
+    }
+
+    pub fn toggle_watched(
+        &self,
+        media_key: String,
+        tmdb_id: Option<u64>,
+        imdb_id: Option<String>,
+        media_type: String,
+        title: String,
+        poster_url: Option<String>,
+    ) -> Result<UserData, String> {
+        let clean_key = media_key.trim().to_string();
+        if clean_key.is_empty() {
+            return Err("media_key không được để trống.".to_string());
+        }
+        let now = now_epoch_secs();
+
+        let mut guard = self.data.lock().unwrap();
+        let existing = guard.ratings.get(&clean_key).cloned();
+        let next_watched = !existing.as_ref().map(|r| r.watched).unwrap_or(false);
+        let existing_rating = existing.and_then(|r| r.user_rating);
+
+        if !next_watched && existing_rating.is_none() {
+            guard.ratings.remove(&clean_key);
+        } else {
+            guard.ratings.insert(
+                clean_key.clone(),
+                UserRatingEntry {
+                    media_key: clean_key,
+                    tmdb_id,
+                    imdb_id,
+                    media_type,
+                    title,
+                    poster_url,
+                    watched: next_watched,
+                    user_rating: existing_rating,
+                    updated_at: now,
+                },
+            );
+        }
+
+        self.persist_locked(&guard)?;
+        Ok(guard.clone())
     }
 }
 
@@ -417,6 +524,98 @@ mod tests {
             back_to_6.history[0].episodes.get("tap-5").unwrap().position_secs,
             120.0
         );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn persists_tmdb_key_ratings_and_watched() {
+        let dir = temp_store_dir("ratings");
+        {
+            let store = UserStore::load_or_create(&dir);
+            assert_eq!(store.get_tmdb_api_key(), "");
+
+            let data = store.set_tmdb_api_key("  abc123key  ").unwrap();
+            assert_eq!(data.settings.tmdb_api_key, "abc123key");
+
+            // Toggle watched on
+            let data = store
+                .toggle_watched(
+                    "movie:278".into(),
+                    Some(278),
+                    Some("tt0111161".into()),
+                    "movie".into(),
+                    "The Shawshank Redemption".into(),
+                    None,
+                )
+                .unwrap();
+            assert!(data.ratings.get("movie:278").unwrap().watched);
+            assert_eq!(data.ratings.get("movie:278").unwrap().user_rating, None);
+
+            // Set rating 12 (clamped to 10) preserves watched=true
+            let data = store
+                .set_movie_rating(
+                    "movie:278".into(),
+                    Some(278),
+                    Some("tt0111161".into()),
+                    "movie".into(),
+                    "The Shawshank Redemption".into(),
+                    None,
+                    Some(12),
+                )
+                .unwrap();
+            let entry = data.ratings.get("movie:278").unwrap();
+            assert!(entry.watched);
+            assert_eq!(entry.user_rating, Some(10));
+
+            // Toggle watched off preserves entry while rating is set
+            let data = store
+                .toggle_watched(
+                    "movie:278".into(),
+                    Some(278),
+                    Some("tt0111161".into()),
+                    "movie".into(),
+                    "The Shawshank Redemption".into(),
+                    None,
+                )
+                .unwrap();
+            assert!(!data.ratings.get("movie:278").unwrap().watched);
+            assert_eq!(data.ratings.get("movie:278").unwrap().user_rating, Some(10));
+
+            // Clear rating when watched=false prunes entry
+            let data = store
+                .set_movie_rating(
+                    "movie:278".into(),
+                    Some(278),
+                    Some("tt0111161".into()),
+                    "movie".into(),
+                    "The Shawshank Redemption".into(),
+                    None,
+                    None,
+                )
+                .unwrap();
+            assert!(!data.ratings.contains_key("movie:278"));
+
+            // Save rating 9 for reload check
+            store
+                .set_movie_rating(
+                    "tv:1396".into(),
+                    Some(1396),
+                    Some("tt0903747".into()),
+                    "tv".into(),
+                    "Breaking Bad".into(),
+                    None,
+                    Some(9),
+                )
+                .unwrap();
+        }
+
+        let reloaded = UserStore::load_or_create(&dir);
+        let data = reloaded.get_user_data();
+        assert_eq!(data.settings.tmdb_api_key, "abc123key");
+        let bb = data.ratings.get("tv:1396").unwrap();
+        assert!(bb.watched);
+        assert_eq!(bb.user_rating, Some(9));
 
         let _ = fs::remove_dir_all(&dir);
     }

@@ -1,12 +1,15 @@
 mod api;
 mod cache;
 mod commands;
+mod imdb;
 mod models;
 mod storage;
+mod tmdb;
 
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
 use crate::api::VsmovClient;
+use crate::imdb::ImdbRatingsStore;
 use crate::storage::UserStore;
 
 const IFRAME_PROGRESS_BRIDGE_JS: &str = r#"
@@ -227,7 +230,9 @@ pub fn run() {
                 .app_data_dir()
                 .expect("failed to resolve app data dir");
             let user_store = UserStore::load_or_create(&app_data_dir);
+            let imdb_store = ImdbRatingsStore::new(&app_data_dir);
             app.manage(user_store);
+            app.manage(imdb_store);
 
             // Build main frameless window programmatically so we can block embed ad-popups.
             WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
@@ -262,6 +267,14 @@ pub fn run() {
             commands::clear_cache,
             commands::set_player_pointer_tracking,
             commands::set_mini_player_mode,
+            commands::update_tmdb_api_key,
+            commands::test_tmdb_key,
+            commands::get_tmdb_genres,
+            commands::get_tmdb_chart,
+            commands::resolve_tmdb_to_vsmov,
+            commands::get_imdb_rating,
+            commands::set_movie_rating,
+            commands::toggle_watched,
         ])
         .run(tauri::generate_context!())
         .expect("error while running VSMOV application");

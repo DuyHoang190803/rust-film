@@ -130,6 +130,14 @@ impl VsmovClient {
         self.cache.clear().await;
     }
 
+    pub fn http_client(&self) -> &Client {
+        &self.http
+    }
+
+    pub fn cache(&self) -> &TtlCache {
+        &self.cache
+    }
+
     fn build_endpoint_url(
         base_url: &str,
         path: &str,

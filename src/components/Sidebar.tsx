@@ -6,6 +6,7 @@ import {
   Home,
   Settings,
   Sparkles,
+  Trophy,
   Tv,
 } from "lucide-react";
 import type { AppPage } from "../types/movie";
@@ -100,6 +101,12 @@ export function Sidebar({
           title: "Khám Phá Kho Phim",
           params: { kind: "list", slug: "subteam", page: 1, limit: 24 },
         }),
+    },
+    {
+      label: "Bảng xếp hạng",
+      icon: Trophy,
+      active: currentPage.name === "charts",
+      onClick: () => onNavigate({ name: "charts" }),
     },
     {
       label: "Danh sách của tôi",

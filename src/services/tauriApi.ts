@@ -5,11 +5,17 @@ import type {
   EpisodeMeta,
   FavoriteEntry,
   HomeSection,
+  ImdbRatingInfo,
   MovieDetail,
   PaginatedMovies,
   SeasonItem,
   TaxonomiesBundle,
   TaxonomyItem,
+  TmdbChartPage,
+  TmdbChartParams,
+  TmdbGenre,
+  TmdbResolveResult,
+  TmdbTestResult,
   UserData,
   WatchHistoryEntry,
 } from "../types/movie";
@@ -85,6 +91,48 @@ export const tauriApi = {
 
   setMiniPlayerMode: (enabled: boolean) =>
     invoke<boolean>("set_mini_player_mode", { enabled }),
+
+  updateTmdbApiKey: (key: string) =>
+    invoke<UserData>("update_tmdb_api_key", { key }),
+
+  testTmdbKey: (key: string) =>
+    invoke<TmdbTestResult>("test_tmdb_key", { key }),
+
+  getTmdbGenres: (mediaType: string) =>
+    invoke<TmdbGenre[]>("get_tmdb_genres", { mediaType }),
+
+  getTmdbChart: (params: TmdbChartParams) =>
+    invoke<TmdbChartPage>("get_tmdb_chart", { params }),
+
+  resolveTmdbToVsmov: (payload: {
+    tmdbId: number;
+    mediaType: string;
+    title: string;
+    originalTitle: string;
+    imdbId?: string | null;
+  }) => invoke<TmdbResolveResult>("resolve_tmdb_to_vsmov", payload),
+
+  getImdbRating: (imdbId: string) =>
+    invoke<ImdbRatingInfo | null>("get_imdb_rating", { imdbId }),
+
+  setMovieRating: (payload: {
+    mediaKey: string;
+    tmdbId: number | null;
+    imdbId: string | null;
+    mediaType: string;
+    title: string;
+    posterUrl: string | null;
+    rating: number | null;
+  }) => invoke<UserData>("set_movie_rating", payload),
+
+  toggleWatched: (payload: {
+    mediaKey: string;
+    tmdbId: number | null;
+    imdbId: string | null;
+    mediaType: string;
+    title: string;
+    posterUrl: string | null;
+  }) => invoke<UserData>("toggle_watched", payload),
 };
 
 export function pickPosterUrl(
@@ -131,4 +179,28 @@ export function parseEpisodeNumber(
     if (Number.isFinite(parsed) && parsed > 0) return parsed;
   }
   return fallbackIndex + 1;
+}
+
+export function canonicalRatingKey(
+  mediaType: string | null | undefined,
+  tmdbId: string | number | null | undefined,
+  slug?: string | null,
+): string {
+  const tid = tmdbId !== null && tmdbId !== undefined ? String(tmdbId).trim() : "";
+  if (tid) {
+    const mt = mediaType === "tv" || mediaType === "series" ? "tv" : "movie";
+    return `${mt}:${tid}`;
+  }
+  return `vsmov:${(slug || "").trim()}`;
+}
+
+export function formatVoteCount(votes: number | null | undefined): string {
+  if (!votes || votes <= 0) return "";
+  if (votes >= 1_000_000) {
+    return `${(votes / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+  }
+  if (votes >= 1_000) {
+    return `${Math.round(votes / 1_000)}K`;
+  }
+  return String(votes);
 }

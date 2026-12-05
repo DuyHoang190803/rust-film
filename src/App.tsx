@@ -20,16 +20,19 @@ import { HeroBanner } from "./components/HeroBanner";
 import { HotCarousel } from "./components/HotCarousel";
 import { MovieRow } from "./components/MovieRow";
 import { VideoPlayerModal } from "./components/VideoPlayerModal";
+import { RatingModal, type RatingTarget } from "./components/RatingModal";
 import { MovieDetailPage } from "./pages/MovieDetailPage";
 import { BrowsePage } from "./pages/BrowsePage";
+import { ChartsPage } from "./pages/ChartsPage";
 import { SearchPage } from "./pages/SearchPage";
 import { MyListPage } from "./pages/MyListPage";
 import { SettingsPage } from "./pages/SettingsPage";
 
 const EMPTY_USER_DATA: UserData = {
-  settings: { api_base_url: "https://vsmov.com/api" },
+  settings: { api_base_url: "https://vsmov.com/api", tmdb_api_key: "" },
   history: [],
   favorites: [],
+  ratings: {},
 };
 
 export function App() {
@@ -48,6 +51,7 @@ export function App() {
   );
   const [playerSeasons, setPlayerSeasons] = useState<SeasonItem[]>([]);
   const [playerThumbnails, setPlayerThumbnails] = useState<EpisodeMeta[]>([]);
+  const [ratingTarget, setRatingTarget] = useState<RatingTarget | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const showToast = useCallback((msg: string) => {
@@ -217,6 +221,56 @@ export function App() {
       }
     },
     [],
+  );
+
+  const handleSaveRating = useCallback(
+    async (target: RatingTarget, rating: number | null) => {
+      try {
+        const next = await tauriApi.setMovieRating({
+          mediaKey: target.mediaKey,
+          tmdbId: target.tmdbId,
+          imdbId: target.imdbId,
+          mediaType: target.mediaType,
+          title: target.title,
+          posterUrl: target.posterUrl,
+          rating,
+        });
+        setUserData(next);
+        showToast(
+          rating !== null
+            ? `Đã chấm ${rating}/10 sao cho "${target.title}".`
+            : `Đã xóa đánh giá của "${target.title}".`,
+        );
+      } catch (err) {
+        showToast(typeof err === "string" ? err : "Không thể lưu đánh giá.");
+      }
+    },
+    [showToast],
+  );
+
+  const handleToggleWatched = useCallback(
+    async (payload: {
+      mediaKey: string;
+      tmdbId: number | null;
+      imdbId: string | null;
+      mediaType: string;
+      title: string;
+      posterUrl: string | null;
+    }) => {
+      try {
+        const next = await tauriApi.toggleWatched(payload);
+        setUserData(next);
+        const nowWatched = Boolean(next.ratings[payload.mediaKey]?.watched);
+        showToast(
+          nowWatched
+            ? `Đã đánh dấu "${payload.title}" là đã xem.`
+            : `Đã bỏ đánh dấu đã xem "${payload.title}".`,
+        );
+      } catch (err) {
+        showToast(typeof err === "string" ? err : "Không thể cập nhật trạng thái.");
+      }
+    },
+    [showToast],
   );
 
   const navigate = useCallback((nextPage: AppPage) => {
@@ -468,10 +522,13 @@ export function App() {
           slug={page.slug}
           favoriteSlugs={favoriteSlugs}
           historyBySlug={historyBySlug}
+          ratingsByKey={userData.ratings}
           onBack={() => navigate(previousPage)}
           onSwitchSlug={(nextSlug) => navigate({ name: "detail", slug: nextSlug })}
           onStartPlay={handleStartPlayFromPage}
           onToggleFavorite={handleToggleFavorite}
+          onOpenRatingModal={setRatingTarget}
+          onToggleWatched={handleToggleWatched}
           onSelectGenre={(slug, name) =>
             navigate({
               name: "browse",
@@ -486,6 +543,17 @@ export function App() {
               params: { kind: "country", slug, page: 1, limit: 24 },
             })
           }
+        />
+      )}
+
+      {page.name === "charts" && (
+        <ChartsPage
+          userData={userData}
+          onUserDataChange={setUserData}
+          onOpenDetail={openDetail}
+          onOpenRatingModal={setRatingTarget}
+          onToggleWatched={handleToggleWatched}
+          onShowToast={showToast}
         />
       )}
 
@@ -544,6 +612,13 @@ export function App() {
         onSwitchMovie={handleSwitchPlayerMovie}
         onRecordHistory={handleRecordHistory}
         onUpdateProgress={handleUpdateProgress}
+      />
+
+      {/* Personal 1-10 Star Rating Modal */}
+      <RatingModal
+        target={ratingTarget}
+        onClose={() => setRatingTarget(null)}
+        onSave={handleSaveRating}
       />
 
       {/* Lightweight Toast */}

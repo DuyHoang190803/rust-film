@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   Database,
   Globe,
+  KeyRound,
   Loader2,
   RotateCcw,
   Save,
@@ -10,7 +11,7 @@ import {
   Wifi,
   XCircle,
 } from "lucide-react";
-import type { ApiTestResult, UserData } from "../types/movie";
+import type { ApiTestResult, TmdbTestResult, UserData } from "../types/movie";
 import { tauriApi } from "../services/tauriApi";
 
 const DEFAULT_API_BASE_URL = "https://vsmov.com/api";
@@ -36,9 +37,26 @@ export function SettingsPage({
     text: string;
   } | null>(null);
 
+  const [tmdbKeyInput, setTmdbKeyInput] = useState(
+    userData.settings.tmdb_api_key || "",
+  );
+  const [testingTmdb, setTestingTmdb] = useState(false);
+  const [savingTmdb, setSavingTmdb] = useState(false);
+  const [tmdbTestResult, setTmdbTestResult] = useState<TmdbTestResult | null>(
+    null,
+  );
+  const [tmdbSaveMessage, setTmdbSaveMessage] = useState<{
+    type: "ok" | "err";
+    text: string;
+  } | null>(null);
+
   useEffect(() => {
     setUrlInput(userData.settings.api_base_url);
   }, [userData.settings.api_base_url]);
+
+  useEffect(() => {
+    setTmdbKeyInput(userData.settings.tmdb_api_key || "");
+  }, [userData.settings.tmdb_api_key]);
 
   const handleTest = async () => {
     setTesting(true);
@@ -239,6 +257,157 @@ export function SettingsPage({
               <XCircle className="w-4 h-4 shrink-0" />
             )}
             <span>{saveMessage.text}</span>
+          </div>
+        )}
+      </section>
+
+      {/* TMDB API Key Configuration */}
+      <section className="rounded-2xl glass-panel p-6 space-y-5">
+        <div className="flex items-start gap-3">
+          <div className="p-2.5 rounded-lg bg-amber-500/15 text-amber-400">
+            <KeyRound className="w-5 h-5" />
+          </div>
+          <div>
+            <h2 className="text-lg font-bold text-white">
+              TMDB API Key (Bảng xếp hạng IMDb × TMDB)
+            </h2>
+            <p className="text-xs text-neutral-400 mt-1">
+              Dùng để tải Top 250 Phim Lẻ, Top 250 Phim Bộ, bộ lọc thể loại/năm
+              và liên kết điểm IMDb. Hỗ trợ API Key v3 hoặc Read Access Token
+              v4 từ{" "}
+              <span className="font-mono text-neutral-300">
+                themoviedb.org/settings/api
+              </span>
+              .
+            </p>
+          </div>
+        </div>
+
+        <div className="space-y-3">
+          <label
+            htmlFor="tmdb-key-input"
+            className="block text-xs font-semibold uppercase tracking-wider text-neutral-400"
+          >
+            TMDB API Key / Bearer Token
+          </label>
+          <input
+            id="tmdb-key-input"
+            type="password"
+            value={tmdbKeyInput}
+            onChange={(e) => setTmdbKeyInput(e.target.value)}
+            placeholder="Dán TMDB API Key hoặc v4 Bearer Token..."
+            className="w-full px-4 py-2.5 rounded-xl bg-black/40 border border-white/15 text-sm text-white placeholder:text-neutral-500 focus:outline-none focus:border-amber-400 transition-colors"
+          />
+
+          <div className="flex flex-wrap items-center gap-3 pt-1">
+            <button
+              type="button"
+              disabled={testingTmdb || !tmdbKeyInput.trim()}
+              onClick={async () => {
+                setTestingTmdb(true);
+                setTmdbTestResult(null);
+                setTmdbSaveMessage(null);
+                try {
+                  const res = await tauriApi.testTmdbKey(tmdbKeyInput);
+                  setTmdbTestResult(res);
+                } catch (err) {
+                  setTmdbTestResult({
+                    ok: false,
+                    latency_ms: 0,
+                    error:
+                      typeof err === "string"
+                        ? err
+                        : "Không thể kiểm tra TMDB Key.",
+                  });
+                } finally {
+                  setTestingTmdb(false);
+                }
+              }}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-white/10 hover:bg-white/20 text-xs sm:text-sm font-semibold text-white transition-colors cursor-pointer disabled:opacity-50"
+            >
+              {testingTmdb ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Wifi className="w-4 h-4" />
+              )}
+              Kiểm tra Key
+            </button>
+
+            <button
+              type="button"
+              disabled={savingTmdb}
+              onClick={async () => {
+                setSavingTmdb(true);
+                setTmdbSaveMessage(null);
+                try {
+                  const next = await tauriApi.updateTmdbApiKey(tmdbKeyInput);
+                  onUserDataChange(next);
+                  setTmdbKeyInput(next.settings.tmdb_api_key);
+                  setTmdbSaveMessage({
+                    type: "ok",
+                    text: next.settings.tmdb_api_key
+                      ? "Đã lưu TMDB API Key và làm mới cache."
+                      : "Đã xóa TMDB API Key.",
+                  });
+                } catch (err) {
+                  setTmdbSaveMessage({
+                    type: "err",
+                    text:
+                      typeof err === "string"
+                        ? err
+                        : "Không thể lưu TMDB API Key.",
+                  });
+                } finally {
+                  setSavingTmdb(false);
+                }
+              }}
+              className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-gradient-to-r from-[#E50914] to-[#f97316] text-xs sm:text-sm font-bold text-white transition-all cursor-pointer disabled:opacity-50"
+            >
+              {savingTmdb ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Save className="w-4 h-4" />
+              )}
+              Lưu TMDB Key
+            </button>
+          </div>
+        </div>
+
+        {tmdbTestResult && (
+          <div
+            className={`rounded-lg p-3.5 border text-xs sm:text-sm flex items-start gap-2.5 ${
+              tmdbTestResult.ok
+                ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
+                : "bg-red-500/10 border-red-500/30 text-red-300"
+            }`}
+          >
+            {tmdbTestResult.ok ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+            ) : (
+              <XCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            )}
+            <p>
+              {tmdbTestResult.ok
+                ? `TMDB Key hợp lệ — Độ trễ: ${tmdbTestResult.latency_ms} ms.`
+                : tmdbTestResult.error || "TMDB Key không hợp lệ."}
+            </p>
+          </div>
+        )}
+
+        {tmdbSaveMessage && (
+          <div
+            className={`rounded-lg p-3.5 border text-xs sm:text-sm flex items-center gap-2 ${
+              tmdbSaveMessage.type === "ok"
+                ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
+                : "bg-red-500/10 border-red-500/30 text-red-300"
+            }`}
+          >
+            {tmdbSaveMessage.type === "ok" ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+            ) : (
+              <XCircle className="w-4 h-4 shrink-0" />
+            )}
+            <span>{tmdbSaveMessage.text}</span>
           </div>
         )}
       </section>

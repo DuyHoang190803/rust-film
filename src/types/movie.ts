@@ -120,6 +120,19 @@ export interface BrowseParams {
 
 export interface AppSettings {
   api_base_url: string;
+  tmdb_api_key: string;
+}
+
+export interface UserRatingEntry {
+  media_key: string;
+  tmdb_id: number | null;
+  imdb_id: string | null;
+  media_type: string;
+  title: string;
+  poster_url: string | null;
+  watched: boolean;
+  user_rating: number | null;
+  updated_at: number;
 }
 
 export interface EpisodeProgress {
@@ -158,6 +171,7 @@ export interface UserData {
   settings: AppSettings;
   history: WatchHistoryEntry[];
   favorites: FavoriteEntry[];
+  ratings: Record<string, UserRatingEntry>;
 }
 
 export interface ApiTestResult {
@@ -174,10 +188,81 @@ export interface PlayerSession {
   episodeIndex: number;
 }
 
+export interface ImdbRatingInfo {
+  tconst: string;
+  rating: number;
+  votes: number;
+}
+
+export interface TmdbGenre {
+  id: number;
+  name: string;
+}
+
+export type TmdbChartId =
+  | "top_movies"
+  | "popular_movies"
+  | "top_tv"
+  | "popular_tv"
+  | "trending_all";
+
+export interface TmdbChartParams {
+  chart: TmdbChartId | string;
+  page?: number;
+  genre_id?: number | null;
+  year?: number | null;
+  min_rating?: number | null;
+  sort_by?: string | null;
+  query?: string | null;
+}
+
+export interface TmdbChartItem {
+  rank: number;
+  tmdb_id: number;
+  media_type: "movie" | "tv" | string;
+  title: string;
+  original_title: string;
+  overview: string;
+  poster_url: string | null;
+  backdrop_url: string | null;
+  year: number | null;
+  release_date: string | null;
+  tmdb_rating: number | null;
+  tmdb_votes: number;
+  imdb_id: string | null;
+  imdb_rating: number | null;
+  imdb_votes: number | null;
+  genre_ids: number[];
+}
+
+export interface TmdbChartPage {
+  chart: string;
+  page: number;
+  total_pages: number;
+  total_results: number;
+  items: TmdbChartItem[];
+}
+
+export interface TmdbResolveResult {
+  found: boolean;
+  slug: string | null;
+  name: string | null;
+  origin_name: string | null;
+  matched_by: string | null;
+  candidates: MovieSummary[];
+}
+
+export interface TmdbTestResult {
+  ok: boolean;
+  latency_ms: number;
+  error: string | null;
+}
+
 export type AppPage =
   | { name: "home" }
   | { name: "detail"; slug: string }
   | { name: "browse"; title: string; params: BrowseParams }
+  | { name: "charts" }
   | { name: "search"; keyword: string }
   | { name: "mylist" }
   | { name: "settings" };

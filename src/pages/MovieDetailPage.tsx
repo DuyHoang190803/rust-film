@@ -3,7 +3,9 @@ import {
   ArrowLeft,
   ArrowUpDown,
   Check,
+  CheckCircle2,
   ChevronDown,
+  Eye,
   Film,
   Layers,
   Loader2,
@@ -16,24 +18,30 @@ import {
 } from "lucide-react";
 import type {
   EpisodeMeta,
+  ImdbRatingInfo,
   MovieDetail,
   MovieSummary,
   SeasonItem,
+  UserRatingEntry,
   WatchHistoryEntry,
 } from "../types/movie";
 import {
+  canonicalRatingKey,
   formatTimestamp,
+  formatVoteCount,
   parseEpisodeNumber,
   pickBackdropUrl,
   pickPosterUrl,
   stripHtml,
   tauriApi,
 } from "../services/tauriApi";
+import type { RatingTarget } from "../components/RatingModal";
 
 interface MovieDetailPageProps {
   slug: string;
   favoriteSlugs: Set<string>;
   historyBySlug: Record<string, WatchHistoryEntry>;
+  ratingsByKey: Record<string, UserRatingEntry>;
   onBack: () => void;
   onSwitchSlug: (slug: string) => void;
   onStartPlay: (
@@ -44,6 +52,15 @@ interface MovieDetailPageProps {
     thumbnails: EpisodeMeta[],
   ) => void;
   onToggleFavorite: (movie: MovieSummary) => void;
+  onOpenRatingModal: (target: RatingTarget) => void;
+  onToggleWatched: (payload: {
+    mediaKey: string;
+    tmdbId: number | null;
+    imdbId: string | null;
+    mediaType: string;
+    title: string;
+    posterUrl: string | null;
+  }) => void;
   onSelectGenre: (slug: string, name: string) => void;
   onSelectCountry: (slug: string, name: string) => void;
 }
@@ -52,16 +69,20 @@ export function MovieDetailPage({
   slug,
   favoriteSlugs,
   historyBySlug,
+  ratingsByKey,
   onBack,
   onSwitchSlug,
   onStartPlay,
   onToggleFavorite,
+  onOpenRatingModal,
+  onToggleWatched,
   onSelectGenre,
   onSelectCountry,
 }: MovieDetailPageProps) {
   const [detail, setDetail] = useState<MovieDetail | null>(null);
   const [seasons, setSeasons] = useState<SeasonItem[]>([]);
   const [thumbnails, setThumbnails] = useState<EpisodeMeta[]>([]);
+  const [imdbInfo, setImdbInfo] = useState<ImdbRatingInfo | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -82,6 +103,7 @@ export function MovieDetailPage({
     setSeasonDropdownOpen(false);
     setEpSearch("");
     setThumbnails([]);
+    setImdbInfo(null);
 
     Promise.all([
       tauriApi.getMovieDetail(slug),
@@ -91,6 +113,15 @@ export function MovieDetailPage({
         if (cancelled) return;
         setDetail(res);
         setSeasons(relSeasons);
+
+        if (res.imdb_id) {
+          tauriApi
+            .getImdbRating(res.imdb_id)
+            .then((info) => {
+              if (!cancelled && info) setImdbInfo(info);
+            })
+            .catch(() => {});
+        }
 
         const hist = historyBySlug[res.slug];
         if (hist) {
@@ -186,6 +217,15 @@ export function MovieDetailPage({
   const backdrop = pickBackdropUrl(detail.thumb_url, detail.poster_url);
   const poster = pickPosterUrl(detail.poster_url, detail.thumb_url);
   const isFav = favoriteSlugs.has(detail.slug);
+  const ratingKey = canonicalRatingKey(
+    detail.movie_type,
+    detail.tmdb_id,
+    detail.slug,
+  );
+  const parsedTmdbId = detail.tmdb_id ? Number(detail.tmdb_id) : null;
+  const userRatingEntry = ratingsByKey[ratingKey];
+  const isWatched = Boolean(userRatingEntry?.watched);
+  const myScore = userRatingEntry?.user_rating ?? null;
   const synopsis = stripHtml(detail.content);
   const currentSeasonMeta = seasons.find((s) => s.slug === detail.slug);
   const currentSeasonLabel = currentSeasonMeta?.season_number
@@ -301,10 +341,25 @@ export function MovieDetailPage({
             </div>
 
             <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
+              {imdbInfo && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-400 text-black font-bold">
+                  <Star className="w-3.5 h-3.5 fill-black text-black" />
+                  IMDb {imdbInfo.rating.toFixed(1)}
+                  <span className="font-semibold opacity-80">
+                    ({formatVoteCount(imdbInfo.votes)})
+                  </span>
+                </span>
+              )}
               {detail.vote_average !== null && (
                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/30">
                   <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
-                  {detail.vote_average.toFixed(1)}
+                  TMDB {detail.vote_average.toFixed(1)}
+                </span>
+              )}
+              {myScore !== null && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-sky-500/20 text-sky-300 border border-sky-400/35">
+                  <Star className="w-3.5 h-3.5 fill-sky-400 text-sky-400" />
+                  Của bạn {myScore}/10
                 </span>
               )}
               {detail.quality && (
@@ -437,6 +492,66 @@ export function MovieDetailPage({
                   <>
                     <Plus className="w-4 h-4" />
                     Yêu thích
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenRatingModal({
+                    mediaKey: ratingKey,
+                    tmdbId: Number.isFinite(parsedTmdbId) ? parsedTmdbId : null,
+                    imdbId: detail.imdb_id ?? null,
+                    mediaType: detail.movie_type === "tv" || detail.movie_type === "series" ? "tv" : "movie",
+                    title: detail.name,
+                    originalTitle: detail.origin_name,
+                    posterUrl: poster,
+                    year: detail.year,
+                    imdbRating: imdbInfo?.rating ?? null,
+                    tmdbRating: detail.vote_average,
+                    currentRating: myScore,
+                  })
+                }
+                className={`inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full glass-pill text-sm font-medium cursor-pointer ${
+                  myScore !== null ? "text-sky-300 border-sky-400/40" : "text-white"
+                }`}
+              >
+                <Star
+                  className={`w-4 h-4 ${
+                    myScore !== null ? "fill-sky-400 text-sky-400" : "text-amber-400"
+                  }`}
+                />
+                {myScore !== null ? `Điểm: ${myScore}/10` : "Chấm điểm"}
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  onToggleWatched({
+                    mediaKey: ratingKey,
+                    tmdbId: Number.isFinite(parsedTmdbId) ? parsedTmdbId : null,
+                    imdbId: detail.imdb_id ?? null,
+                    mediaType: detail.movie_type === "tv" || detail.movie_type === "series" ? "tv" : "movie",
+                    title: detail.name,
+                    posterUrl: poster,
+                  })
+                }
+                className={`inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full glass-pill text-sm font-medium cursor-pointer ${
+                  isWatched
+                    ? "text-emerald-300 border-emerald-400/40"
+                    : "text-neutral-200"
+                }`}
+              >
+                {isWatched ? (
+                  <>
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                    Đã xem
+                  </>
+                ) : (
+                  <>
+                    <Eye className="w-4 h-4" />
+                    Đánh dấu đã xem
                   </>
                 )}
               </button>

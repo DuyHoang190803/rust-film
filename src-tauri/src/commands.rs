@@ -4,11 +4,14 @@ use std::time::{Duration, Instant};
 use tauri::{Emitter, State};
 
 use crate::api::VsmovClient;
+use crate::imdb::ImdbRatingsStore;
 use crate::models::{
-    ApiTestResult, BrowseParams, EpisodeMeta, FavoriteEntry, HomeSection, MovieDetail,
-    PaginatedMovies, SeasonItem, TaxonomiesBundle, TaxonomyItem, UserData, WatchHistoryEntry,
+    ApiTestResult, BrowseParams, EpisodeMeta, FavoriteEntry, HomeSection, ImdbRatingInfo,
+    MovieDetail, PaginatedMovies, SeasonItem, TaxonomiesBundle, TaxonomyItem, TmdbChartPage,
+    TmdbChartParams, TmdbGenre, TmdbResolveResult, TmdbTestResult, UserData, WatchHistoryEntry,
 };
 use crate::storage::UserStore;
+use crate::tmdb;
 
 #[derive(Default)]
 pub struct PointerTracker {
@@ -312,4 +315,108 @@ pub fn set_mini_player_mode(
 pub async fn clear_cache(client: State<'_, VsmovClient>) -> Result<(), String> {
     client.clear_cache().await;
     Ok(())
+}
+
+#[tauri::command]
+pub async fn update_tmdb_api_key(
+    key: String,
+    client: State<'_, VsmovClient>,
+    store: State<'_, UserStore>,
+) -> Result<UserData, String> {
+    let updated = store.set_tmdb_api_key(&key)?;
+    client.clear_cache().await;
+    Ok(updated)
+}
+
+#[tauri::command]
+pub async fn test_tmdb_key(
+    key: String,
+    client: State<'_, VsmovClient>,
+) -> Result<TmdbTestResult, String> {
+    Ok(tmdb::test_key(&client, &key).await)
+}
+
+#[tauri::command]
+pub async fn get_tmdb_genres(
+    media_type: String,
+    client: State<'_, VsmovClient>,
+    store: State<'_, UserStore>,
+) -> Result<Vec<TmdbGenre>, String> {
+    let key = store.get_tmdb_api_key();
+    tmdb::get_genres(&client, &key, &media_type).await
+}
+
+#[tauri::command]
+pub async fn get_tmdb_chart(
+    params: TmdbChartParams,
+    client: State<'_, VsmovClient>,
+    imdb: State<'_, ImdbRatingsStore>,
+    store: State<'_, UserStore>,
+) -> Result<TmdbChartPage, String> {
+    let key = store.get_tmdb_api_key();
+    tmdb::get_chart(&client, &imdb, &key, params).await
+}
+
+#[tauri::command]
+pub async fn resolve_tmdb_to_vsmov(
+    tmdb_id: u64,
+    media_type: String,
+    title: String,
+    original_title: String,
+    imdb_id: Option<String>,
+    client: State<'_, VsmovClient>,
+    store: State<'_, UserStore>,
+) -> Result<TmdbResolveResult, String> {
+    let base_url = store.get_api_base_url();
+    let api_key = store.get_tmdb_api_key();
+    tmdb::resolve_to_vsmov(
+        &client,
+        &base_url,
+        &api_key,
+        tmdb_id,
+        &media_type,
+        &title,
+        &original_title,
+        imdb_id.as_deref(),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn get_imdb_rating(
+    imdb_id: String,
+    client: State<'_, VsmovClient>,
+    imdb: State<'_, ImdbRatingsStore>,
+) -> Result<Option<ImdbRatingInfo>, String> {
+    imdb.lookup(client.http_client(), &imdb_id).await
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+pub fn set_movie_rating(
+    media_key: String,
+    tmdb_id: Option<u64>,
+    imdb_id: Option<String>,
+    media_type: String,
+    title: String,
+    poster_url: Option<String>,
+    rating: Option<u8>,
+    store: State<'_, UserStore>,
+) -> Result<UserData, String> {
+    store.set_movie_rating(
+        media_key, tmdb_id, imdb_id, media_type, title, poster_url, rating,
+    )
+}
+
+#[tauri::command]
+pub fn toggle_watched(
+    media_key: String,
+    tmdb_id: Option<u64>,
+    imdb_id: Option<String>,
+    media_type: String,
+    title: String,
+    poster_url: Option<String>,
+    store: State<'_, UserStore>,
+) -> Result<UserData, String> {
+    store.toggle_watched(media_key, tmdb_id, imdb_id, media_type, title, poster_url)
 }
