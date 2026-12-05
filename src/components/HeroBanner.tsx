@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Check, Info, Play, Plus, Star } from "lucide-react";
 import type { MovieDetail, MovieSummary } from "../types/movie";
 import { pickBackdropUrl, stripHtml, tauriApi } from "../services/tauriApi";
+import { displayTitle, useI18n } from "../i18n";
 
 interface HeroBannerProps {
   candidates: MovieSummary[];
@@ -18,6 +19,7 @@ export function HeroBanner({
   onOpenDetail,
   onToggleFavorite,
 }: HeroBannerProps) {
+  const { lang, t } = useI18n();
   const slides = candidates.slice(0, 5);
   const [activeIndex, setActiveIndex] = useState(0);
   const [hovered, setHovered] = useState(false);
@@ -65,6 +67,7 @@ export function HeroBanner({
   const isFav = favoriteSlugs.has(activeMovie.slug);
   const synopsis = stripHtml(detail?.content);
   const vote = detail?.vote_average ?? activeMovie.vote_average;
+  const heroTitles = displayTitle(lang, activeMovie.name, activeMovie.origin_name);
 
   return (
     <div className="pt-16 px-5 lg:px-8">
@@ -93,7 +96,7 @@ export function HeroBanner({
         <div className="relative z-10 h-full flex flex-col justify-end p-6 sm:p-10 lg:p-12 max-w-3xl">
           <div className="flex flex-wrap items-center gap-2 mb-3 text-xs font-medium text-neutral-100">
             <span className="px-2.5 py-0.5 rounded-full bg-gradient-to-r from-[#E50914] to-[#ea580c] text-white font-bold tracking-wide uppercase shadow-[0_0_16px_rgba(229,9,20,0.45)]">
-              Nổi bật
+              {t("hero.featured")}
             </span>
             {activeMovie.year && (
               <span className="px-2.5 py-0.5 rounded-full glass-pill">
@@ -119,14 +122,13 @@ export function HeroBanner({
           </div>
 
           <h1 className="text-3xl sm:text-5xl font-extrabold text-white tracking-tight leading-tight drop-shadow-lg line-clamp-2">
-            {activeMovie.name}
+            {heroTitles.primary}
           </h1>
-          {activeMovie.origin_name &&
-            activeMovie.origin_name !== activeMovie.name && (
-              <p className="text-sm sm:text-base text-neutral-300 mt-1 font-medium">
-                {activeMovie.origin_name}
-              </p>
-            )}
+          {heroTitles.secondary && (
+            <p className="text-sm sm:text-base text-neutral-300 mt-1 font-medium">
+              {heroTitles.secondary}
+            </p>
+          )}
 
           {synopsis && (
             <p className="mt-3 text-sm sm:text-base text-neutral-200/90 leading-relaxed line-clamp-3 max-w-2xl drop-shadow">
@@ -141,7 +143,7 @@ export function HeroBanner({
               className="inline-flex items-center gap-2 px-6 py-2.5 rounded-full bg-gradient-to-r from-[#E50914] to-[#f97316] text-white font-bold text-sm sm:text-base hover:brightness-110 active:scale-95 transition-transform duration-150 cursor-pointer shadow-[0_8px_28px_rgba(229,9,20,0.45)]"
             >
               <Play className="w-4 h-4 fill-white" />
-              Phát ngay
+              {t("hero.playNow")}
             </button>
 
             <button
@@ -150,24 +152,24 @@ export function HeroBanner({
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full glass-pill text-white font-semibold text-sm sm:text-base active:scale-95 transition-transform duration-150 cursor-pointer"
             >
               <Info className="w-4 h-4" />
-              Thông tin thêm
+              {t("hero.moreInfo")}
             </button>
 
             <button
               type="button"
               onClick={() => onToggleFavorite(activeMovie)}
               className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full glass-pill text-white font-medium text-sm active:scale-95 transition-transform duration-150 cursor-pointer"
-              title={isFav ? "Xóa khỏi Danh sách của tôi" : "Thêm vào Danh sách của tôi"}
+              title={isFav ? t("hero.removeTooltip") : t("hero.addTooltip")}
             >
               {isFav ? (
                 <>
                   <Check className="w-4 h-4 text-emerald-400" />
-                  Đã lưu
+                  {t("hero.saved")}
                 </>
               ) : (
                 <>
                   <Plus className="w-4 h-4" />
-                  Danh sách
+                  {t("hero.addToList")}
                 </>
               )}
             </button>

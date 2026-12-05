@@ -8,6 +8,7 @@ import {
   X,
 } from "lucide-react";
 import type { AppPage } from "../types/movie";
+import { useI18n } from "../i18n";
 
 interface TitleBarProps {
   currentPage: AppPage;
@@ -22,6 +23,7 @@ export function TitleBar({
   hidden = false,
   onSearchSubmit,
 }: TitleBarProps) {
+  const { t } = useI18n();
   const [searchText, setSearchText] = useState("");
   const [isMaximized, setIsMaximized] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -98,7 +100,7 @@ export function TitleBar({
             type="text"
             value={searchText}
             onChange={(e) => handleSearchChange(e.target.value)}
-            placeholder="Tìm phim, thể loại, diễn viên... (Ctrl+K)"
+            placeholder={t("titlebar.searchPlaceholder")}
             className="bg-transparent text-xs sm:text-sm text-white placeholder-neutral-400 outline-none px-2.5 w-full"
           />
           {searchText && (
@@ -125,7 +127,7 @@ export function TitleBar({
           type="button"
           onClick={() => win.minimize().catch(() => {})}
           className="w-8 h-8 flex items-center justify-center text-neutral-300 hover:text-white hover:bg-white/10 rounded-lg transition-colors cursor-pointer"
-          title="Thu nhỏ"
+          title={t("titlebar.minimize")}
         >
           <Minus className="w-4 h-4" />
         </button>
@@ -133,7 +135,7 @@ export function TitleBar({
           type="button"
           onClick={() => win.toggleMaximize().catch(() => {})}
           className="w-8 h-8 flex items-center justify-center text-neutral-300 hover:text-white hover:bg-white/10 rounded-lg transition-colors cursor-pointer"
-          title={isMaximized ? "Khôi phục" : "Phóng to"}
+          title={isMaximized ? t("titlebar.restore") : t("titlebar.maximize")}
         >
           {isMaximized ? (
             <Copy className="w-3.5 h-3.5" />
@@ -145,7 +147,7 @@ export function TitleBar({
           type="button"
           onClick={() => win.close().catch(() => {})}
           className="w-8 h-8 flex items-center justify-center text-neutral-300 hover:text-white hover:bg-[#E50914] rounded-lg transition-colors cursor-pointer"
-          title="Đóng"
+          title={t("titlebar.close")}
         >
           <X className="w-4 h-4" />
         </button>

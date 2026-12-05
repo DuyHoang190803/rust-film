@@ -10,6 +10,7 @@ import {
   Tv,
 } from "lucide-react";
 import type { AppPage } from "../types/movie";
+import { useI18n } from "../i18n";
 
 interface SidebarProps {
   currentPage: AppPage;
@@ -22,22 +23,26 @@ export function Sidebar({
   hidden = false,
   onNavigate,
 }: SidebarProps) {
+  const { t } = useI18n();
   if (hidden) return null;
 
   const primaryItems: Array<{
+    key: string;
     label: string;
     icon: typeof Home;
     active: boolean;
     onClick: () => void;
   }> = [
     {
-      label: "Trang chủ",
+      key: "home",
+      label: t("nav.home"),
       icon: Home,
       active: currentPage.name === "home",
       onClick: () => onNavigate({ name: "home" }),
     },
     {
-      label: "Phim bộ",
+      key: "series",
+      label: t("nav.series"),
       icon: Tv,
       active:
         currentPage.name === "browse" &&
@@ -46,12 +51,13 @@ export function Sidebar({
       onClick: () =>
         onNavigate({
           name: "browse",
-          title: "Phim Bộ",
+          title: t("browse.title.series"),
           params: { kind: "list", slug: "phim-bo", page: 1, limit: 24 },
         }),
     },
     {
-      label: "Phim lẻ",
+      key: "movies",
+      label: t("nav.movies"),
       icon: Film,
       active:
         currentPage.name === "browse" &&
@@ -60,12 +66,13 @@ export function Sidebar({
       onClick: () =>
         onNavigate({
           name: "browse",
-          title: "Phim Lẻ",
+          title: t("browse.title.movies"),
           params: { kind: "list", slug: "phim-le", page: 1, limit: 24 },
         }),
     },
     {
-      label: "Hoạt hình",
+      key: "anime",
+      label: t("nav.anime"),
       icon: Sparkles,
       active:
         currentPage.name === "browse" &&
@@ -74,12 +81,13 @@ export function Sidebar({
       onClick: () =>
         onNavigate({
           name: "browse",
-          title: "Hoạt Hình & Anime",
+          title: t("browse.title.anime"),
           params: { kind: "genre", slug: "hoat-hinh", page: 1, limit: 24 },
         }),
     },
     {
-      label: "Khám phá",
+      key: "explore",
+      label: t("nav.explore"),
       icon: Compass,
       active:
         currentPage.name === "browse" &&
@@ -98,18 +106,20 @@ export function Sidebar({
       onClick: () =>
         onNavigate({
           name: "browse",
-          title: "Khám Phá Kho Phim",
+          title: t("browse.title.explore"),
           params: { kind: "list", slug: "subteam", page: 1, limit: 24 },
         }),
     },
     {
-      label: "Bảng xếp hạng",
+      key: "charts",
+      label: t("nav.charts"),
       icon: Trophy,
       active: currentPage.name === "charts",
       onClick: () => onNavigate({ name: "charts" }),
     },
     {
-      label: "Danh sách của tôi",
+      key: "mylist",
+      label: t("nav.mylist"),
       icon: Bookmark,
       active: currentPage.name === "mylist",
       onClick: () => onNavigate({ name: "mylist" }),
@@ -117,14 +127,16 @@ export function Sidebar({
   ];
 
   const quickCollections: Array<{
+    key: string;
     label: string;
     subtitle: string;
     active: boolean;
     onClick: () => void;
   }> = [
     {
-      label: "Subteam Độc Quyền",
-      subtitle: "Tuyển chọn",
+      key: "subteam",
+      label: t("browse.title.subteam"),
+      subtitle: t("browse.subtitle.subteam"),
       active:
         currentPage.name === "browse" &&
         currentPage.params.kind === "list" &&
@@ -132,13 +144,14 @@ export function Sidebar({
       onClick: () =>
         onNavigate({
           name: "browse",
-          title: "Subteam Độc Quyền",
+          title: t("browse.title.subteam"),
           params: { kind: "list", slug: "subteam", page: 1, limit: 24 },
         }),
     },
     {
-      label: "Hành Động",
-      subtitle: "Gay cấn",
+      key: "action",
+      label: t("browse.short.action"),
+      subtitle: t("browse.subtitle.action"),
       active:
         currentPage.name === "browse" &&
         currentPage.params.kind === "genre" &&
@@ -146,13 +159,14 @@ export function Sidebar({
       onClick: () =>
         onNavigate({
           name: "browse",
-          title: "Hành Động Gay Cấn",
+          title: t("browse.title.action"),
           params: { kind: "genre", slug: "hanh-dong", page: 1, limit: 24 },
         }),
     },
     {
-      label: "Cổ Trang",
-      subtitle: "Kinh điển",
+      key: "historical",
+      label: t("browse.short.historical"),
+      subtitle: t("browse.subtitle.historical"),
       active:
         currentPage.name === "browse" &&
         currentPage.params.kind === "genre" &&
@@ -160,13 +174,14 @@ export function Sidebar({
       onClick: () =>
         onNavigate({
           name: "browse",
-          title: "Phim Cổ Trang",
+          title: t("browse.title.historical"),
           params: { kind: "genre", slug: "co-trang", page: 1, limit: 24 },
         }),
     },
     {
-      label: "Phim Hàn Quốc",
-      subtitle: "K-Drama",
+      key: "korea",
+      label: t("browse.title.korea"),
+      subtitle: t("browse.subtitle.korea"),
       active:
         currentPage.name === "browse" &&
         currentPage.params.kind === "country" &&
@@ -174,7 +189,7 @@ export function Sidebar({
       onClick: () =>
         onNavigate({
           name: "browse",
-          title: "Phim Hàn Quốc",
+          title: t("browse.title.korea"),
           params: { kind: "country", slug: "han-quoc", page: 1, limit: 24 },
         }),
     },
@@ -209,7 +224,7 @@ export function Sidebar({
             const Icon = item.icon;
             return (
               <button
-                key={item.label}
+                key={item.key}
                 type="button"
                 onClick={item.onClick}
                 title={item.label}
@@ -233,12 +248,12 @@ export function Sidebar({
         {/* Curated Quick Collections */}
         <div className="hidden lg:block space-y-2 pt-3 border-t border-white/[0.06]">
           <p className="px-3 text-[10px] font-bold uppercase tracking-widest text-neutral-500">
-            Bộ sưu tập
+            {t("nav.collections")}
           </p>
           <div className="space-y-1">
             {quickCollections.map((col) => (
               <button
-                key={col.label}
+                key={col.key}
                 type="button"
                 onClick={col.onClick}
                 className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-left transition-all duration-150 cursor-pointer border ${
@@ -273,7 +288,7 @@ export function Sidebar({
         <button
           type="button"
           onClick={() => onNavigate({ name: "settings" })}
-          title="Cài đặt & Base API"
+          title={t("nav.settingsTooltip")}
           className={`w-full flex items-center justify-center lg:justify-start gap-3 px-2.5 lg:px-3 py-2.5 rounded-xl text-sm font-medium transition-all duration-150 cursor-pointer border ${
             currentPage.name === "settings"
               ? "glass-active-nav text-white font-semibold"
@@ -285,7 +300,7 @@ export function Sidebar({
               currentPage.name === "settings" ? "text-[#ff4d4d]" : ""
             }`}
           />
-          <span className="hidden lg:inline">Cài đặt API</span>
+          <span className="hidden lg:inline">{t("nav.settings")}</span>
         </button>
       </div>
     </aside>

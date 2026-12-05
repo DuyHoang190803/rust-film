@@ -1,3 +1,4 @@
+import { useI18n } from "../i18n";
 import { useEffect, useState } from "react";
 import { ChevronLeft, ChevronRight, Filter, RotateCcw } from "lucide-react";
 import type {
@@ -29,6 +30,7 @@ export function BrowsePage({
   onPlayQuick,
   onToggleFavorite,
 }: BrowsePageProps) {
+  const { lang, t } = useI18n();
   const [params, setParams] = useState<BrowseParams>(initialParams);
   const [data, setData] = useState<PaginatedMovies | null>(null);
   const [loading, setLoading] = useState(true);
@@ -50,7 +52,7 @@ export function BrowsePage({
       })
       .catch((err) => {
         if (!cancelled) {
-          setError(typeof err === "string" ? err : "Không tải được danh sách phim.");
+          setError(typeof err === "string" ? err : "");
         }
       })
       .finally(() => {
@@ -196,8 +198,11 @@ export function BrowsePage({
             </h1>
             {data && (
               <p className="text-xs text-neutral-400 mt-1">
-                {data.pagination.total_items.toLocaleString("vi-VN")} phim · Trang{" "}
-                {currentPage}/{totalPages}
+                {t("browse.summary", {
+                  count: data.pagination.total_items.toLocaleString(lang),
+                  page: currentPage,
+                  total: totalPages,
+                })}
               </p>
             )}
           </div>
@@ -208,25 +213,25 @@ export function BrowsePage({
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-white/10 hover:bg-white/20 text-xs font-medium text-neutral-200 transition-colors cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            Đặt lại bộ lọc
+            {t("browse.resetFilters")}
           </button>
         </div>
 
         <div className="relative z-20 flex flex-wrap items-center gap-2.5 p-3.5 rounded-2xl glass-panel">
           <div className="flex items-center gap-1.5 text-xs font-semibold text-neutral-400 mr-1">
             <Filter className="w-3.5 h-3.5 text-[#E50914]" />
-            Bộ lọc:
+            {t("browse.filters")}
           </div>
 
           <GlassSelect
             value={listSelectValue}
             onChange={(val) => applyFilterChange({ listSlug: val })}
             options={[
-              { value: "", label: "Theo thể loại / quốc gia" },
-              { value: "latest", label: "Mới cập nhật" },
-              { value: "phim-bo", label: "Phim bộ" },
-              { value: "phim-le", label: "Phim lẻ" },
-              { value: "subteam", label: "Subteam" },
+              { value: "", label: t("browse.list.byTaxonomy") },
+              { value: "latest", label: t("browse.list.latest") },
+              { value: "phim-bo", label: t("browse.list.series") },
+              { value: "phim-le", label: t("browse.list.movies") },
+              { value: "subteam", label: t("browse.list.subteam") },
             ]}
           />
 
@@ -235,7 +240,7 @@ export function BrowsePage({
             onChange={(val) => applyFilterChange({ category: val })}
             className="max-w-[190px]"
             options={[
-              { value: "", label: "Tất cả thể loại" },
+              { value: "", label: t("browse.allGenres") },
               ...(taxonomies?.genres.map((g) => ({
                 value: g.slug,
                 label: g.name,
@@ -248,7 +253,7 @@ export function BrowsePage({
             onChange={(val) => applyFilterChange({ country: val })}
             className="max-w-[190px]"
             options={[
-              { value: "", label: "Tất cả quốc gia" },
+              { value: "", label: t("browse.allCountries") },
               ...(taxonomies?.countries.map((c) => ({
                 value: c.slug,
                 label: c.name,
@@ -260,7 +265,7 @@ export function BrowsePage({
             value={activeYear}
             onChange={(val) => applyFilterChange({ year: val })}
             options={[
-              { value: "", label: "Tất cả năm" },
+              { value: "", label: t("browse.allYears") },
               ...(taxonomies?.years.slice(0, 40).map((y) => ({
                 value: y.slug,
                 label: y.name,
@@ -272,11 +277,11 @@ export function BrowsePage({
             value={params.movie_type || ""}
             onChange={(val) => applyFilterChange({ movie_type: val })}
             options={[
-              { value: "", label: "Mọi định dạng" },
-              { value: "single", label: "Phim lẻ" },
-              { value: "series", label: "Phim bộ" },
-              { value: "hoathinh", label: "Hoạt hình" },
-              { value: "tvshows", label: "TV Shows" },
+              { value: "", label: t("browse.allFormats") },
+              { value: "single", label: t("browse.format.single") },
+              { value: "series", label: t("browse.format.series") },
+              { value: "hoathinh", label: t("browse.format.anime") },
+              { value: "tvshows", label: t("browse.format.tvshows") },
             ]}
           />
 
@@ -284,10 +289,10 @@ export function BrowsePage({
             value={params.status || ""}
             onChange={(val) => applyFilterChange({ status: val })}
             options={[
-              { value: "", label: "Mọi trạng thái" },
-              { value: "completed", label: "Hoàn tất" },
-              { value: "ongoing", label: "Đang chiếu" },
-              { value: "trailer", label: "Trailer" },
+              { value: "", label: t("browse.allStatus") },
+              { value: "completed", label: t("browse.status.completed") },
+              { value: "ongoing", label: t("browse.status.ongoing") },
+              { value: "trailer", label: t("browse.status.trailer") },
             ]}
           />
         </div>
@@ -303,20 +308,20 @@ export function BrowsePage({
             />
           ))}
         </div>
-      ) : error ? (
+      ) : error !== null ? (
         <div className="py-20 text-center space-y-3">
-          <p className="text-red-400 text-sm">{error}</p>
+          <p className="text-red-400 text-sm">{error || t("browse.errorLoad")}</p>
           <button
             type="button"
             onClick={() => setParams((p) => ({ ...p }))}
             className="px-4 py-2 rounded bg-[#E50914] text-white text-xs font-semibold cursor-pointer"
           >
-            Thử lại
+            {t("common.retry")}
           </button>
         </div>
       ) : !data || data.items.length === 0 ? (
         <div className="py-24 text-center text-neutral-400 text-sm">
-          Không tìm thấy phim nào khớp với bộ lọc đã chọn.
+          {t("browse.empty")}
         </div>
       ) : (
         <>
@@ -346,11 +351,11 @@ export function BrowsePage({
                 className="inline-flex items-center gap-1 px-4 py-2 rounded bg-[#242424] hover:bg-white/15 disabled:opacity-35 disabled:pointer-events-none text-xs font-semibold text-white cursor-pointer"
               >
                 <ChevronLeft className="w-4 h-4" />
-                Trang trước
+                {t("common.prevPage")}
               </button>
 
               <span className="text-xs text-neutral-300 font-medium px-2">
-                Trang {currentPage} / {totalPages}
+                {t("common.pageOf", { page: currentPage, total: totalPages })}
               </span>
 
               <button
@@ -362,7 +367,7 @@ export function BrowsePage({
                 }}
                 className="inline-flex items-center gap-1 px-4 py-2 rounded bg-[#242424] hover:bg-white/15 disabled:opacity-35 disabled:pointer-events-none text-xs font-semibold text-white cursor-pointer"
               >
-                Trang sau
+                {t("common.nextPage")}
                 <ChevronRight className="w-4 h-4" />
               </button>
             </div>

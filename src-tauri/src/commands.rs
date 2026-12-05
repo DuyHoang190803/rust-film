@@ -336,6 +336,19 @@ pub async fn test_tmdb_key(
     Ok(tmdb::test_key(&client, &key).await)
 }
 
+fn tmdb_lang(store: &UserStore) -> &'static str {
+    if store.get_language() == "en" {
+        "en-US"
+    } else {
+        "vi-VN"
+    }
+}
+
+#[tauri::command]
+pub fn update_language(language: String, store: State<'_, UserStore>) -> Result<UserData, String> {
+    store.set_language(&language)
+}
+
 #[tauri::command]
 pub async fn get_tmdb_genres(
     media_type: String,
@@ -343,7 +356,8 @@ pub async fn get_tmdb_genres(
     store: State<'_, UserStore>,
 ) -> Result<Vec<TmdbGenre>, String> {
     let key = store.get_tmdb_api_key();
-    tmdb::get_genres(&client, &key, &media_type).await
+    let lang = tmdb_lang(&store);
+    tmdb::get_genres(&client, &key, &media_type, lang).await
 }
 
 #[tauri::command]
@@ -354,7 +368,8 @@ pub async fn get_tmdb_chart(
     store: State<'_, UserStore>,
 ) -> Result<TmdbChartPage, String> {
     let key = store.get_tmdb_api_key();
-    tmdb::get_chart(&client, &imdb, &key, params).await
+    let lang = tmdb_lang(&store);
+    tmdb::get_chart(&client, &imdb, &key, params, lang).await
 }
 
 #[tauri::command]

@@ -4,6 +4,7 @@ import {
   Database,
   Globe,
   KeyRound,
+  Languages,
   Loader2,
   RotateCcw,
   Save,
@@ -11,8 +12,14 @@ import {
   Wifi,
   XCircle,
 } from "lucide-react";
-import type { ApiTestResult, TmdbTestResult, UserData } from "../types/movie";
+import type {
+  ApiTestResult,
+  AppLanguage,
+  TmdbTestResult,
+  UserData,
+} from "../types/movie";
 import { tauriApi } from "../services/tauriApi";
+import { useI18n } from "../i18n";
 
 const DEFAULT_API_BASE_URL = "https://vsmov.com/api";
 
@@ -27,7 +34,10 @@ export function SettingsPage({
   onUserDataChange,
   onBaseUrlApplied,
 }: SettingsPageProps) {
+  const { lang, t } = useI18n();
   const [urlInput, setUrlInput] = useState(userData.settings.api_base_url);
+  const [savingLang, setSavingLang] = useState(false);
+  const [langError, setLangError] = useState<string | null>(null);
   const [testing, setTesting] = useState(false);
   const [saving, setSaving] = useState(false);
   const [clearingCache, setClearingCache] = useState(false);
@@ -58,6 +68,22 @@ export function SettingsPage({
     setTmdbKeyInput(userData.settings.tmdb_api_key || "");
   }, [userData.settings.tmdb_api_key]);
 
+  const handleSelectLanguage = async (targetLang: AppLanguage) => {
+    if (targetLang === lang || savingLang) return;
+    setSavingLang(true);
+    setLangError(null);
+    try {
+      const next = await tauriApi.updateLanguage(targetLang);
+      onUserDataChange(next);
+    } catch (err) {
+      setLangError(
+        typeof err === "string" ? err : t("settings.language.error"),
+      );
+    } finally {
+      setSavingLang(false);
+    }
+  };
+
   const handleTest = async () => {
     setTesting(true);
     setTestResult(null);
@@ -74,7 +100,7 @@ export function SettingsPage({
         normalized_url: urlInput,
         latency_ms: 0,
         sample_count: 0,
-        error: typeof err === "string" ? err : "Không thể kiểm tra kết nối.",
+        error: typeof err === "string" ? err : t("settings.api.testErrorFallback"),
       });
     } finally {
       setTesting(false);
@@ -91,13 +117,13 @@ export function SettingsPage({
       setUrlInput(next.settings.api_base_url);
       setSaveMessage({
         type: "ok",
-        text: `Đã lưu Base API URL: ${next.settings.api_base_url} và xóa cache cũ.`,
+        text: t("settings.api.saveOk", { url: next.settings.api_base_url }),
       });
       onBaseUrlApplied();
     } catch (err) {
       setSaveMessage({
         type: "err",
-        text: typeof err === "string" ? err : "Không thể lưu cấu hình URL.",
+        text: typeof err === "string" ? err : t("settings.api.saveErr"),
       });
     } finally {
       setSaving(false);
@@ -111,7 +137,7 @@ export function SettingsPage({
       await tauriApi.clearCache();
       setSaveMessage({
         type: "ok",
-        text: "Đã xóa toàn bộ bộ nhớ đệm API trong RAM.",
+        text: t("settings.cache.cleared"),
       });
       onBaseUrlApplied();
     } finally {
@@ -123,12 +149,69 @@ export function SettingsPage({
     <div className="pt-22 pb-16 px-5 lg:px-8 min-h-screen max-w-4xl mx-auto space-y-8">
       <div>
         <h1 className="text-2xl sm:text-3xl font-extrabold text-white">
-          Cài đặt hệ thống
+          {t("settings.title")}
         </h1>
         <p className="text-sm text-neutral-400 mt-1">
-          Tùy chỉnh nguồn API phim, kiểm tra kết nối và quản lý bộ nhớ đệm cục bộ.
+          {t("settings.subtitle")}
         </p>
       </div>
+
+      {/* Language Selector */}
+      <section className="rounded-2xl glass-panel p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div className="p-2.5 rounded-lg bg-sky-500/15 text-sky-400">
+              <Languages className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-lg font-bold text-white">
+                {t("settings.language.title")}
+              </h2>
+              <p className="text-xs text-neutral-400 mt-0.5 leading-relaxed">
+                {t("settings.language.desc")}
+              </p>
+            </div>
+          </div>
+
+          <div className="inline-flex items-center gap-2 p-1 rounded-xl bg-black/40 border border-white/10 shrink-0">
+            <button
+              type="button"
+              disabled={savingLang}
+              aria-pressed={lang === "vi"}
+              onClick={() => handleSelectLanguage("vi")}
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold border transition-colors cursor-pointer disabled:opacity-60 ${
+                lang === "vi"
+                  ? "bg-[#E50914]/20 border-[#E50914]/50 text-white"
+                  : "bg-white/[0.06] hover:bg-white/[0.12] border-transparent text-neutral-300"
+              }`}
+            >
+              <span aria-hidden="true">🇻🇳</span>
+              <span>Tiếng Việt</span>
+            </button>
+            <button
+              type="button"
+              disabled={savingLang}
+              aria-pressed={lang === "en"}
+              onClick={() => handleSelectLanguage("en")}
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold border transition-colors cursor-pointer disabled:opacity-60 ${
+                lang === "en"
+                  ? "bg-[#E50914]/20 border-[#E50914]/50 text-white"
+                  : "bg-white/[0.06] hover:bg-white/[0.12] border-transparent text-neutral-300"
+              }`}
+            >
+              <span aria-hidden="true">🇬🇧</span>
+              <span>English</span>
+            </button>
+          </div>
+        </div>
+
+        {langError && (
+          <div className="rounded-lg p-3 border bg-red-500/10 border-red-500/30 text-red-300 text-xs flex items-center gap-2">
+            <XCircle className="w-4 h-4 shrink-0" />
+            <span>{langError}</span>
+          </div>
+        )}
+      </section>
 
       {/* Base API URL Configuration */}
       <section className="rounded-2xl glass-panel p-6 space-y-5">
@@ -138,15 +221,14 @@ export function SettingsPage({
           </div>
           <div>
             <h2 className="text-lg font-bold text-white">
-              Cấu hình Base API URL
+              {t("settings.api.title")}
             </h2>
             <p className="text-xs text-neutral-400 mt-0.5 leading-relaxed">
-              Nếu tên miền nguồn VSMOV thay đổi, hãy cập nhật đường dẫn gốc API
-              tại đây (ví dụ:{" "}
+              {t("settings.api.descPrefix")}{" "}
               <code className="px-1.5 py-0.5 rounded bg-black/40 text-neutral-200">
                 https://vsmov.com/api
               </code>
-              ). Ứng dụng sẽ tự xóa cache và tải dữ liệu mới ngay lập tức.
+              {t("settings.api.descSuffix")}
             </p>
           </div>
         </div>
@@ -156,7 +238,7 @@ export function SettingsPage({
             htmlFor="api-base-url"
             className="block text-xs font-semibold uppercase tracking-wider text-neutral-400"
           >
-            Base API URL hiện tại
+            {t("settings.api.label")}
           </label>
           <input
             id="api-base-url"
@@ -180,7 +262,7 @@ export function SettingsPage({
             ) : (
               <Wifi className="w-4 h-4" />
             )}
-            Kiểm tra kết nối
+            {t("settings.api.testBtn")}
           </button>
 
           <button
@@ -194,7 +276,7 @@ export function SettingsPage({
             ) : (
               <Save className="w-4 h-4" />
             )}
-            Lưu & Áp dụng
+            {t("settings.api.saveBtn")}
           </button>
 
           <button
@@ -207,7 +289,7 @@ export function SettingsPage({
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-transparent border border-white/15 hover:bg-white/10 text-xs sm:text-sm font-medium text-neutral-300 transition-colors cursor-pointer"
           >
             <RotateCcw className="w-4 h-4" />
-            Khôi phục mặc định
+            {t("settings.api.resetBtn")}
           </button>
         </div>
 
@@ -228,15 +310,14 @@ export function SettingsPage({
             <div>
               {testResult.ok ? (
                 <p>
-                  Kết nối thành công tới{" "}
-                  <span className="font-mono font-semibold">
-                    {testResult.normalized_url}
-                  </span>{" "}
-                  — Độ trễ: <strong>{testResult.latency_ms} ms</strong> (tải
-                  thử {testResult.sample_count} phim).
+                  {t("settings.api.testOk", {
+                    url: testResult.normalized_url,
+                    ms: testResult.latency_ms,
+                    count: testResult.sample_count,
+                  })}
                 </p>
               ) : (
-                <p>{testResult.error || "Không kết nối được tới API."}</p>
+                <p>{testResult.error || t("settings.api.testFail")}</p>
               )}
             </div>
           </div>
@@ -269,12 +350,10 @@ export function SettingsPage({
           </div>
           <div>
             <h2 className="text-lg font-bold text-white">
-              TMDB API Key (Bảng xếp hạng IMDb × TMDB)
+              {t("settings.tmdb.title")}
             </h2>
             <p className="text-xs text-neutral-400 mt-1">
-              Dùng để tải Top 250 Phim Lẻ, Top 250 Phim Bộ, bộ lọc thể loại/năm
-              và liên kết điểm IMDb. Hỗ trợ API Key v3 hoặc Read Access Token
-              v4 từ{" "}
+              {t("settings.tmdb.desc")}{" "}
               <span className="font-mono text-neutral-300">
                 themoviedb.org/settings/api
               </span>
@@ -288,14 +367,14 @@ export function SettingsPage({
             htmlFor="tmdb-key-input"
             className="block text-xs font-semibold uppercase tracking-wider text-neutral-400"
           >
-            TMDB API Key / Bearer Token
+            {t("settings.tmdb.label")}
           </label>
           <input
             id="tmdb-key-input"
             type="password"
             value={tmdbKeyInput}
             onChange={(e) => setTmdbKeyInput(e.target.value)}
-            placeholder="Dán TMDB API Key hoặc v4 Bearer Token..."
+            placeholder={t("settings.tmdb.placeholder")}
             className="w-full px-4 py-2.5 rounded-xl bg-black/40 border border-white/15 text-sm text-white placeholder:text-neutral-500 focus:outline-none focus:border-amber-400 transition-colors"
           />
 
@@ -317,7 +396,7 @@ export function SettingsPage({
                     error:
                       typeof err === "string"
                         ? err
-                        : "Không thể kiểm tra TMDB Key.",
+                        : t("settings.tmdb.testErrorFallback"),
                   });
                 } finally {
                   setTestingTmdb(false);
@@ -330,7 +409,7 @@ export function SettingsPage({
               ) : (
                 <Wifi className="w-4 h-4" />
               )}
-              Kiểm tra Key
+              {t("settings.tmdb.testBtn")}
             </button>
 
             <button
@@ -346,8 +425,8 @@ export function SettingsPage({
                   setTmdbSaveMessage({
                     type: "ok",
                     text: next.settings.tmdb_api_key
-                      ? "Đã lưu TMDB API Key và làm mới cache."
-                      : "Đã xóa TMDB API Key.",
+                      ? t("settings.tmdb.saveOk")
+                      : t("settings.tmdb.clearedOk"),
                   });
                 } catch (err) {
                   setTmdbSaveMessage({
@@ -355,7 +434,7 @@ export function SettingsPage({
                     text:
                       typeof err === "string"
                         ? err
-                        : "Không thể lưu TMDB API Key.",
+                        : t("settings.tmdb.saveErr"),
                   });
                 } finally {
                   setSavingTmdb(false);
@@ -368,7 +447,7 @@ export function SettingsPage({
               ) : (
                 <Save className="w-4 h-4" />
               )}
-              Lưu TMDB Key
+              {t("settings.tmdb.saveBtn")}
             </button>
           </div>
         </div>
@@ -388,8 +467,8 @@ export function SettingsPage({
             )}
             <p>
               {tmdbTestResult.ok
-                ? `TMDB Key hợp lệ — Độ trễ: ${tmdbTestResult.latency_ms} ms.`
-                : tmdbTestResult.error || "TMDB Key không hợp lệ."}
+                ? t("settings.tmdb.testOk", { ms: tmdbTestResult.latency_ms })
+                : t("settings.tmdb.testFail")}
             </p>
           </div>
         )}
@@ -420,12 +499,13 @@ export function SettingsPage({
           </div>
           <div>
             <h2 className="text-base font-bold text-white">
-              Bộ nhớ đệm & Dữ liệu cục bộ
+              {t("settings.cache.title")}
             </h2>
             <p className="text-xs text-neutral-400 mt-1">
-              Đang lưu <strong>{userData.history.length}</strong> phim đã xem và{" "}
-              <strong>{userData.favorites.length}</strong> phim trong Danh sách
-              của tôi.
+              {t("settings.cache.summary", {
+                history: userData.history.length,
+                favorites: userData.favorites.length,
+              })}
             </p>
           </div>
         </div>
@@ -437,7 +517,7 @@ export function SettingsPage({
           className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-white/10 hover:bg-white/20 text-xs sm:text-sm font-semibold text-white transition-colors cursor-pointer shrink-0"
         >
           <Trash2 className="w-4 h-4" />
-          Xóa Cache RAM & Tải lại
+          {t("settings.cache.clearBtn")}
         </button>
       </section>
     </div>

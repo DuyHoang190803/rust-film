@@ -2,6 +2,7 @@ import { memo, useRef } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import type { MovieSummary } from "../types/movie";
 import { MovieCard } from "./MovieCard";
+import { useI18n } from "../i18n";
 
 interface MovieRowProps {
   title: string;
@@ -28,6 +29,7 @@ export const MovieRow = memo(function MovieRow({
   onToggleFavorite,
   onRemoveHistory,
 }: MovieRowProps) {
+  const { t } = useI18n();
   const scrollerRef = useRef<HTMLDivElement>(null);
 
   if (items.length === 0) return null;
@@ -54,7 +56,7 @@ export const MovieRow = memo(function MovieRow({
             onClick={onSeeAll}
             className="text-xs font-semibold text-neutral-400 hover:text-white flex items-center gap-0.5 px-2.5 py-1 rounded-full hover:bg-white/[0.06] transition-colors cursor-pointer"
           >
-            Xem tất cả
+            {t("row.seeAll")}
             <ChevronRight className="w-3.5 h-3.5" />
           </button>
         )}
@@ -65,7 +67,7 @@ export const MovieRow = memo(function MovieRow({
           type="button"
           onClick={() => scrollByAmount("left")}
           className="hidden md:flex opacity-0 group-hover/row:opacity-100 transition-opacity duration-200 absolute left-2 top-1/2 -translate-y-1/2 z-30 w-10 h-10 rounded-full glass-pill items-center justify-center text-white shadow-xl cursor-pointer"
-          aria-label="Cuộn sang trái"
+          aria-label={t("row.scrollLeft")}
         >
           <ChevronLeft className="w-5 h-5" />
         </button>
@@ -97,7 +99,7 @@ export const MovieRow = memo(function MovieRow({
           type="button"
           onClick={() => scrollByAmount("right")}
           className="hidden md:flex opacity-0 group-hover/row:opacity-100 transition-opacity duration-200 absolute right-2 top-1/2 -translate-y-1/2 z-30 w-10 h-10 rounded-full glass-pill items-center justify-center text-white shadow-xl cursor-pointer"
-          aria-label="Cuộn sang phải"
+          aria-label={t("row.scrollRight")}
         >
           <ChevronRight className="w-5 h-5" />
         </button>

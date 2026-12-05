@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import type { MovieSummary } from "../types/movie";
 import { pickBackdropUrl } from "../services/tauriApi";
+import { displayTitle, useI18n } from "../i18n";
 
 interface HotCarouselProps {
   items: MovieSummary[];
@@ -26,6 +27,7 @@ export const HotCarousel = memo(function HotCarousel({
   onPlayQuick,
   onToggleFavorite,
 }: HotCarouselProps) {
+  const { lang, t } = useI18n();
   const scrollerRef = useRef<HTMLDivElement>(null);
   const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
 
@@ -50,10 +52,10 @@ export const HotCarousel = memo(function HotCarousel({
           </span>
           <div>
             <h2 className="text-lg sm:text-xl font-extrabold text-white tracking-tight">
-              Top Phim Đang Hot
+              {t("hot.title")}
             </h2>
             <p className="text-[11px] text-neutral-400">
-              Bảng xếp hạng đánh giá cao & nổi bật nhất
+              {t("hot.subtitle")}
             </p>
           </div>
         </div>
@@ -64,7 +66,7 @@ export const HotCarousel = memo(function HotCarousel({
           type="button"
           onClick={() => scrollByAmount("left")}
           className="hidden md:flex opacity-0 group-hover/hot:opacity-100 transition-opacity duration-200 absolute left-2 top-1/2 -translate-y-1/2 z-30 w-10 h-10 rounded-full glass-pill items-center justify-center text-white shadow-xl cursor-pointer"
-          aria-label="Cuộn sang trái"
+          aria-label={t("row.scrollLeft")}
         >
           <ChevronLeft className="w-5 h-5" />
         </button>
@@ -77,6 +79,7 @@ export const HotCarousel = memo(function HotCarousel({
             const backdrop = pickBackdropUrl(movie.thumb_url, movie.poster_url);
             const isFav = favoriteSlugs.has(movie.slug);
             const broken = brokenImages[movie.slug];
+            const titles = displayTitle(lang, movie.name, movie.origin_name);
 
             return (
               <div
@@ -132,11 +135,11 @@ export const HotCarousel = memo(function HotCarousel({
                   <div className="absolute bottom-0 left-0 right-0 p-3.5 flex items-end justify-between gap-2">
                     <div className="min-w-0">
                       <h3 className="text-sm font-bold text-white truncate drop-shadow">
-                        {movie.name}
+                        {titles.primary}
                       </h3>
-                      {movie.origin_name && movie.origin_name !== movie.name && (
+                      {titles.secondary && (
                         <p className="text-[11px] text-neutral-300 truncate">
-                          {movie.origin_name}
+                          {titles.secondary}
                         </p>
                       )}
                     </div>
@@ -149,7 +152,7 @@ export const HotCarousel = memo(function HotCarousel({
                           onPlayQuick(movie.slug);
                         }}
                         className="w-8 h-8 rounded-full bg-gradient-to-r from-[#E50914] to-[#f97316] text-white flex items-center justify-center shadow-lg hover:brightness-110 cursor-pointer"
-                        title="Phát ngay"
+                        title={t("card.playNow")}
                       >
                         <Play className="w-3.5 h-3.5 fill-white ml-0.5" />
                       </button>
@@ -161,7 +164,7 @@ export const HotCarousel = memo(function HotCarousel({
                           onToggleFavorite(movie);
                         }}
                         className="w-8 h-8 rounded-full bg-black/70 border border-white/25 text-white flex items-center justify-center hover:border-white cursor-pointer"
-                        title={isFav ? "Bỏ yêu thích" : "Thêm vào Danh sách"}
+                        title={isFav ? t("card.removeFavorite") : t("card.addFavorite")}
                       >
                         {isFav ? (
                           <Check className="w-3.5 h-3.5 text-emerald-400" />
@@ -181,7 +184,7 @@ export const HotCarousel = memo(function HotCarousel({
           type="button"
           onClick={() => scrollByAmount("right")}
           className="hidden md:flex opacity-0 group-hover/hot:opacity-100 transition-opacity duration-200 absolute right-2 top-1/2 -translate-y-1/2 z-30 w-10 h-10 rounded-full glass-pill items-center justify-center text-white shadow-xl cursor-pointer"
-          aria-label="Cuộn sang phải"
+          aria-label={t("row.scrollRight")}
         >
           <ChevronRight className="w-5 h-5" />
         </button>

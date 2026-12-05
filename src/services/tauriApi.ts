@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   ApiTestResult,
+  AppLanguage,
   BrowseParams,
   EpisodeMeta,
   FavoriteEntry,
@@ -94,6 +95,9 @@ export const tauriApi = {
 
   updateTmdbApiKey: (key: string) =>
     invoke<UserData>("update_tmdb_api_key", { key }),
+
+  updateLanguage: (language: AppLanguage) =>
+    invoke<UserData>("update_language", { language }),
 
   testTmdbKey: (key: string) =>
     invoke<TmdbTestResult>("test_tmdb_key", { key }),

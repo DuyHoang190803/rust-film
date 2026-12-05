@@ -1,3 +1,4 @@
+import { episodeLabel, useI18n } from "../i18n";
 import { Bookmark, Clock } from "lucide-react";
 import type {
   FavoriteEntry,
@@ -26,6 +27,7 @@ export function MyListPage({
   onToggleFavorite,
   onRemoveHistory,
 }: MyListPageProps) {
+  const { lang, t } = useI18n();
   return (
     <div className="pt-20 pb-14 px-5 lg:px-8 min-h-screen space-y-10">
       {/* Favorites */}
@@ -33,14 +35,13 @@ export function MyListPage({
         <div className="flex items-center gap-2.5">
           <Bookmark className="w-5 h-5 text-[#E50914]" />
           <h1 className="text-2xl font-extrabold text-white">
-            Danh sách của tôi ({favorites.length})
+            {t("mylist.title", { count: favorites.length })}
           </h1>
         </div>
 
         {favorites.length === 0 ? (
           <div className="p-8 rounded-2xl glass-panel text-center text-sm text-neutral-400">
-            Bạn chưa lưu phim nào. Bấm nút <strong>+</strong> trên thẻ phim để
-            thêm vào danh sách xem sau.
+            {t("mylist.emptyFavorites")}
           </div>
         ) : (
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
@@ -77,13 +78,13 @@ export function MyListPage({
         <div className="flex items-center gap-2.5">
           <Clock className="w-5 h-5 text-[#E50914]" />
           <h2 className="text-xl font-bold text-white">
-            Lịch sử đã xem ({history.length})
+            {t("mylist.historyTitle", { count: history.length })}
           </h2>
         </div>
 
         {history.length === 0 ? (
           <div className="p-8 rounded-2xl glass-panel text-center text-sm text-neutral-400">
-            Chưa có lịch sử xem phim nào.
+            {t("mylist.emptyHistory")}
           </div>
         ) : (
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
@@ -106,8 +107,8 @@ export function MyListPage({
                   : undefined;
               const badge =
                 h.position_secs > 5
-                  ? `Tập ${h.episode_name} · ${formatTimestamp(h.position_secs)}`
-                  : `Tập ${h.episode_name} · ${h.server_name}`;
+                  ? `${episodeLabel(lang, h.episode_name)} · ${formatTimestamp(h.position_secs)}`
+                  : `${episodeLabel(lang, h.episode_name)} · ${h.server_name}`;
               return (
                 <MovieCard
                   key={h.slug}

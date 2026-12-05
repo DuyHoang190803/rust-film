@@ -118,9 +118,12 @@ export interface BrowseParams {
   status?: string;
 }
 
+export type AppLanguage = "vi" | "en";
+
 export interface AppSettings {
   api_base_url: string;
   tmdb_api_key: string;
+  language: AppLanguage;
 }
 
 export interface UserRatingEntry {

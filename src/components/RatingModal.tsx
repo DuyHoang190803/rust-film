@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Check, Film, Star, Trash2, X } from "lucide-react";
+import { useI18n, type I18nKey } from "../i18n";
 
 export interface RatingTarget {
   mediaKey: string;
@@ -21,20 +22,8 @@ interface RatingModalProps {
   onSave: (target: RatingTarget, rating: number | null) => Promise<void> | void;
 }
 
-const RATING_LABELS: Record<number, string> = {
-  1: "Thảm họa",
-  2: "Rất tệ",
-  3: "Tệ",
-  4: "Dưới trung bình",
-  5: "Trung bình",
-  6: "Xem được",
-  7: "Khá hay",
-  8: "Rất hay",
-  9: "Xuất sắc",
-  10: "Kiệt tác",
-};
-
 export function RatingModal({ target, onClose, onSave }: RatingModalProps) {
+  const { t } = useI18n();
   const [selected, setSelected] = useState<number>(target?.currentRating ?? 0);
   const [hovered, setHovered] = useState<number>(0);
   const [saving, setSaving] = useState(false);
@@ -91,7 +80,7 @@ export function RatingModal({ target, onClose, onSave }: RatingModalProps) {
         <button
           type="button"
           onClick={onClose}
-          aria-label="Đóng"
+          aria-label={t("titlebar.close")}
           className="absolute top-4 right-4 p-1.5 rounded-full bg-white/[0.08] hover:bg-white/[0.16] text-neutral-300 hover:text-white transition-colors cursor-pointer"
         >
           <X className="w-4 h-4" />
@@ -114,7 +103,7 @@ export function RatingModal({ target, onClose, onSave }: RatingModalProps) {
           </div>
           <div className="min-w-0">
             <p className="text-[11px] uppercase tracking-wider font-semibold text-amber-400">
-              Đánh giá của bạn
+              {t("rating.subtitle")}
             </p>
             <h3 className="text-lg font-bold text-white leading-snug line-clamp-2 mt-0.5">
               {target.title}
@@ -141,12 +130,12 @@ export function RatingModal({ target, onClose, onSave }: RatingModalProps) {
                 </span>
                 <span className="text-sm text-neutral-400 font-medium">/ 10</span>
                 <span className="ml-1 px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/25 text-xs font-semibold text-amber-300">
-                  {RATING_LABELS[activeScore]}
+                  {t(`rating.label.${activeScore}` as I18nKey)}
                 </span>
               </>
             ) : (
               <span className="text-sm text-neutral-400">
-                Chọn số sao từ 1 đến 10
+                {t("rating.prompt")}
               </span>
             )}
           </div>
@@ -164,7 +153,7 @@ export function RatingModal({ target, onClose, onSave }: RatingModalProps) {
                   type="button"
                   onMouseEnter={() => setHovered(score)}
                   onClick={() => setSelected(score)}
-                  aria-label={`${score} sao`}
+                  aria-label={t("rating.starAria", { score })}
                   className="p-1 rounded-lg hover:scale-110 transition-transform cursor-pointer"
                 >
                   <Star
@@ -190,7 +179,7 @@ export function RatingModal({ target, onClose, onSave }: RatingModalProps) {
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/[0.06] hover:bg-red-500/20 border border-white/10 hover:border-red-500/35 text-xs font-semibold text-neutral-300 hover:text-red-300 transition-colors cursor-pointer disabled:opacity-50"
             >
               <Trash2 className="w-3.5 h-3.5" />
-              Xóa điểm
+              {t("rating.clear")}
             </button>
           ) : (
             <div />
@@ -202,7 +191,7 @@ export function RatingModal({ target, onClose, onSave }: RatingModalProps) {
               onClick={onClose}
               className="px-4 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-xs font-semibold text-neutral-300 cursor-pointer"
             >
-              Hủy
+              {t("common.cancel")}
             </button>
             <button
               type="button"
@@ -211,7 +200,7 @@ export function RatingModal({ target, onClose, onSave }: RatingModalProps) {
               className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-gradient-to-r from-[#E50914] to-[#f97316] text-white text-xs font-bold hover:brightness-110 transition-all cursor-pointer disabled:opacity-45 disabled:pointer-events-none"
             >
               <Check className="w-3.5 h-3.5" />
-              Lưu đánh giá
+              {t("rating.save")}
             </button>
           </div>
         </div>

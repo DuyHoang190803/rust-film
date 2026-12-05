@@ -18,6 +18,12 @@ const IFRAME_PROGRESS_BRIDGE_JS: &str = r#"
   if (window.__vsmovBridgeInstalled) return;
   window.__vsmovBridgeInstalled = true;
 
+  if (/(^|\.)streamvsmov\.com$/.test(location.hostname)) {
+    var playerStyle = new CSSStyleSheet();
+    playerStyle.replaceSync(".jwplayer .jw-logo-button, .jwplayer .jw-logo { display: none !important; }");
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, playerStyle];
+  }
+
   var seekTarget = null;
   var seekDone = false;
   var seekAttempts = 0;
@@ -275,6 +281,7 @@ pub fn run() {
             commands::get_imdb_rating,
             commands::set_movie_rating,
             commands::toggle_watched,
+            commands::update_language,
         ])
         .run(tauri::generate_context!())
         .expect("error while running VSMOV application");

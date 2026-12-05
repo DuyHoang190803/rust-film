@@ -1,3 +1,4 @@
+import { displayTitle, episodeLabel, useI18n } from "../i18n";
 import { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
@@ -79,6 +80,7 @@ export function MovieDetailPage({
   onSelectGenre,
   onSelectCountry,
 }: MovieDetailPageProps) {
+  const { lang, t } = useI18n();
   const [detail, setDetail] = useState<MovieDetail | null>(null);
   const [seasons, setSeasons] = useState<SeasonItem[]>([]);
   const [thumbnails, setThumbnails] = useState<EpisodeMeta[]>([]);
@@ -146,7 +148,7 @@ export function MovieDetailPage({
       .catch((err) => {
         if (!cancelled) {
           setError(
-            typeof err === "string" ? err : "Không tải được chi tiết phim.",
+            typeof err === "string" ? err : "",
           );
         }
       })
@@ -181,17 +183,17 @@ export function MovieDetailPage({
       ? mapped.filter(
           (x) =>
             x.ep.name.toLowerCase().includes(q) ||
-            `tập ${x.ep.name}`.toLowerCase().includes(q),
+            episodeLabel(lang, x.ep.name).toLowerCase().includes(q),
         )
       : mapped;
     return epSortDesc ? [...filtered].reverse() : filtered;
-  }, [currentServer, epSearch, epSortDesc]);
+  }, [currentServer, epSearch, epSortDesc, lang]);
 
   if (loading) {
     return (
       <div className="pt-20 pb-16 px-5 lg:px-8 min-h-screen flex flex-col items-center justify-center gap-3 text-neutral-300">
         <Loader2 className="w-9 h-9 animate-spin text-[#E50914]" />
-        <span className="text-sm">Đang tải thông tin phim...</span>
+        <span className="text-sm">{t("detail.loading")}</span>
       </div>
     );
   }
@@ -200,7 +202,7 @@ export function MovieDetailPage({
     return (
       <div className="pt-24 pb-16 px-5 lg:px-8 min-h-screen flex flex-col items-center justify-center gap-4 text-center">
         <p className="text-red-400 text-sm">
-          {error || "Không tìm thấy thông tin phim."}
+          {error || t("detail.notFound")}
         </p>
         <button
           type="button"
@@ -208,12 +210,13 @@ export function MovieDetailPage({
           className="inline-flex items-center gap-2 px-4 py-2 rounded-full glass-pill text-sm text-white cursor-pointer"
         >
           <ArrowLeft className="w-4 h-4" />
-          Quay lại
+          {t("common.back")}
         </button>
       </div>
     );
   }
 
+  const { primary: movieTitle, secondary: alternateTitle } = displayTitle(lang, detail.name, detail.origin_name);
   const backdrop = pickBackdropUrl(detail.thumb_url, detail.poster_url);
   const poster = pickPosterUrl(detail.poster_url, detail.thumb_url);
   const isFav = favoriteSlugs.has(detail.slug);
@@ -229,10 +232,10 @@ export function MovieDetailPage({
   const synopsis = stripHtml(detail.content);
   const currentSeasonMeta = seasons.find((s) => s.slug === detail.slug);
   const currentSeasonLabel = currentSeasonMeta?.season_number
-    ? `Phần ${currentSeasonMeta.season_number}`
+    ? t("detail.season", { num: currentSeasonMeta.season_number })
     : detail.tmdb_season
-      ? `Phần ${detail.tmdb_season}`
-      : "Phần hiện tại";
+      ? t("detail.season", { num: detail.tmdb_season })
+      : t("detail.currentSeason");
 
   const findResumeIndices = (): [number, number] => {
     if (detail.episodes.length === 0) return [0, 0];
@@ -288,7 +291,7 @@ export function MovieDetailPage({
         {backdrop ? (
           <img
             src={backdrop}
-            alt={detail.name}
+            alt={movieTitle}
             className="w-full h-full object-cover object-center"
           />
         ) : (
@@ -304,7 +307,7 @@ export function MovieDetailPage({
           className="absolute top-16 left-5 lg:left-8 z-20 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full glass-pill text-xs sm:text-sm font-semibold text-white cursor-pointer"
         >
           <ArrowLeft className="w-4 h-4" />
-          Quay lại
+          {t("common.back")}
         </button>
       </div>
 
@@ -317,7 +320,7 @@ export function MovieDetailPage({
             {poster ? (
               <img
                 src={poster}
-                alt={detail.name}
+                alt={movieTitle}
                 className="w-full h-full object-cover"
               />
             ) : (
@@ -331,11 +334,11 @@ export function MovieDetailPage({
           <div className="flex-1 min-w-0 pt-2 md:pt-8 space-y-4">
             <div>
               <h1 className="text-2xl sm:text-4xl font-extrabold text-white tracking-tight drop-shadow">
-                {detail.name}
+                {movieTitle}
               </h1>
-              {detail.origin_name && detail.origin_name !== detail.name && (
+              {alternateTitle && (
                 <p className="text-sm sm:text-base text-neutral-300 mt-1 font-medium">
-                  {detail.origin_name}
+                  {alternateTitle}
                 </p>
               )}
             </div>
@@ -359,7 +362,7 @@ export function MovieDetailPage({
               {myScore !== null && (
                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-sky-500/20 text-sky-300 border border-sky-400/35">
                   <Star className="w-3.5 h-3.5 fill-sky-400 text-sky-400" />
-                  Của bạn {myScore}/10
+                  {t("detail.yourScoreBadge", { score: myScore })}
                 </span>
               )}
               {detail.quality && (
@@ -382,36 +385,36 @@ export function MovieDetailPage({
             {/* 2-Column Metadata Grid */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-1.5 text-xs text-neutral-300 max-w-2xl">
               <div>
-                <span className="text-neutral-500">Năm phát hành: </span>
+                <span className="text-neutral-500">{t("detail.year")} </span>
                 <span className="text-neutral-100 font-medium">
-                  {detail.year ?? "Đang cập nhật"}
+                  {detail.year ?? t("common.updating")}
                 </span>
               </div>
               <div>
-                <span className="text-neutral-500">Thời lượng: </span>
+                <span className="text-neutral-500">{t("detail.duration")} </span>
                 <span className="text-neutral-100 font-medium">
-                  {detail.time || "Đang cập nhật"}
+                  {detail.time || t("common.updating")}
                 </span>
               </div>
               <div>
-                <span className="text-neutral-500">Đạo diễn: </span>
+                <span className="text-neutral-500">{t("detail.director")} </span>
                 <span className="text-neutral-100 font-medium">
                   {detail.directors.length > 0
                     ? detail.directors.join(", ")
-                    : "Đang cập nhật"}
+                    : t("common.updating")}
                 </span>
               </div>
               <div>
-                <span className="text-neutral-500">Số tập: </span>
+                <span className="text-neutral-500">{t("detail.episodeCount")} </span>
                 <span className="text-neutral-100 font-medium">
                   {currentServer
-                    ? `${currentServer.server_data.length} tập`
-                    : detail.episode_total || "Đang cập nhật"}
+                    ? t("detail.episodeUnit", { count: currentServer.server_data.length })
+                    : detail.episode_total || t("common.updating")}
                 </span>
               </div>
               {detail.categories.length > 0 && (
                 <div className="sm:col-span-2 flex flex-wrap items-center gap-1.5 pt-1">
-                  <span className="text-neutral-500">Thể loại:</span>
+                  <span className="text-neutral-500">{t("detail.genres")}</span>
                   {detail.categories.map((cat) => (
                     <button
                       key={cat.slug}
@@ -426,7 +429,7 @@ export function MovieDetailPage({
               )}
               {detail.countries.length > 0 && (
                 <div className="sm:col-span-2 flex flex-wrap items-center gap-1.5">
-                  <span className="text-neutral-500">Quốc gia:</span>
+                  <span className="text-neutral-500">{t("detail.countries")}</span>
                   {detail.countries.map((c) => (
                     <button
                       key={c.slug}
@@ -452,13 +455,16 @@ export function MovieDetailPage({
                   <Play className="w-4 h-4 fill-white" />
                   {historyEntry
                     ? historyEntry.position_secs > 5
-                      ? `Tiếp tục Tập ${historyEntry.episode_name} (${formatTimestamp(historyEntry.position_secs)})`
-                      : `Tiếp tục Tập ${historyEntry.episode_name}`
-                    : "Xem ngay"}
+                      ? t("detail.resumeAt", {
+                          ep: episodeLabel(lang, historyEntry.episode_name),
+                          time: formatTimestamp(historyEntry.position_secs),
+                        })
+                      : t("detail.resumeEp", { ep: episodeLabel(lang, historyEntry.episode_name) })
+                    : t("detail.watchNow")}
                 </button>
               ) : (
                 <span className="px-4 py-2 rounded-full glass-pill text-neutral-300 text-xs font-medium">
-                  Chưa có tập phát (Trailer / Sắp chiếu)
+                  {t("detail.noEpisodesYet")}
                 </span>
               )}
 
@@ -486,12 +492,12 @@ export function MovieDetailPage({
                 {isFav ? (
                   <>
                     <Check className="w-4 h-4 text-emerald-400" />
-                    Đã lưu
+                    {t("detail.saved")}
                   </>
                 ) : (
                   <>
                     <Plus className="w-4 h-4" />
-                    Yêu thích
+                    {t("detail.favorite")}
                   </>
                 )}
               </button>
@@ -504,7 +510,7 @@ export function MovieDetailPage({
                     tmdbId: Number.isFinite(parsedTmdbId) ? parsedTmdbId : null,
                     imdbId: detail.imdb_id ?? null,
                     mediaType: detail.movie_type === "tv" || detail.movie_type === "series" ? "tv" : "movie",
-                    title: detail.name,
+                    title: movieTitle,
                     originalTitle: detail.origin_name,
                     posterUrl: poster,
                     year: detail.year,
@@ -522,7 +528,7 @@ export function MovieDetailPage({
                     myScore !== null ? "fill-sky-400 text-sky-400" : "text-amber-400"
                   }`}
                 />
-                {myScore !== null ? `Điểm: ${myScore}/10` : "Chấm điểm"}
+                {myScore !== null ? t("detail.myScoreBtn", { score: myScore }) : t("detail.rateBtn")}
               </button>
 
               <button
@@ -533,7 +539,7 @@ export function MovieDetailPage({
                     tmdbId: Number.isFinite(parsedTmdbId) ? parsedTmdbId : null,
                     imdbId: detail.imdb_id ?? null,
                     mediaType: detail.movie_type === "tv" || detail.movie_type === "series" ? "tv" : "movie",
-                    title: detail.name,
+                    title: movieTitle,
                     posterUrl: poster,
                   })
                 }
@@ -546,12 +552,12 @@ export function MovieDetailPage({
                 {isWatched ? (
                   <>
                     <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                    Đã xem
+                    {t("detail.watched")}
                   </>
                 ) : (
                   <>
                     <Eye className="w-4 h-4" />
-                    Đánh dấu đã xem
+                    {t("detail.markWatched")}
                   </>
                 )}
               </button>
@@ -575,17 +581,14 @@ export function MovieDetailPage({
             className="w-full text-left px-4 py-3 rounded-2xl glass-panel hover:border-[#E50914]/45 transition-colors flex items-center justify-between gap-3 cursor-pointer"
           >
             <div className="text-xs sm:text-sm text-neutral-200 truncate">
-              <span className="text-neutral-400 mr-2">Xem tập mới nhất:</span>
+              <span className="text-neutral-400 mr-2">{t("detail.latestEpisode")}</span>
               <span className="font-bold text-amber-300">
-                {detail.name} —{" "}
-                {latestEpisodeLabel.toLowerCase().startsWith("tập") ||
-                latestEpisodeLabel.toLowerCase() === "full"
-                  ? latestEpisodeLabel
-                  : `Tập ${latestEpisodeLabel}`}
+                {movieTitle} —{" "}
+                {episodeLabel(lang, latestEpisodeLabel)}
               </span>
             </div>
             <span className="text-xs font-semibold text-[#ff5a5f] shrink-0">
-              Phát ngay →
+              {t("detail.playNowArrow")}
             </span>
           </button>
         )}
@@ -596,10 +599,10 @@ export function MovieDetailPage({
           <div className="xl:col-span-1 space-y-5">
             <section className="rounded-2xl glass-panel p-5 space-y-2.5">
               <h2 className="text-sm font-bold text-white uppercase tracking-wider">
-                Nội dung phim
+                {t("detail.synopsisTitle")}
               </h2>
               <p className="text-xs sm:text-sm text-neutral-300 leading-relaxed">
-                {synopsis || "Chưa có mô tả cho bộ phim này."}
+                {synopsis || t("detail.noSynopsis")}
               </p>
             </section>
 
@@ -609,7 +612,7 @@ export function MovieDetailPage({
                 <div className="flex items-center justify-between">
                   <h2 className="text-sm font-bold text-white uppercase tracking-wider flex items-center gap-2">
                     <Layers className="w-4 h-4 text-[#E50914]" />
-                    Các phần phim ({seasons.length})
+                    {t("detail.seasonsTitle", { count: seasons.length })}
                   </h2>
                 </div>
                 <div className="space-y-1.5 max-h-80 overflow-y-auto pr-1">
@@ -631,7 +634,7 @@ export function MovieDetailPage({
                         <div className="min-w-0">
                           <span className="block text-xs font-bold truncate">
                             {s.season_number
-                              ? `Phần ${s.season_number}`
+                              ? t("detail.season", { num: s.season_number })
                               : s.name}
                           </span>
                           <span className="block text-[11px] text-neutral-400 truncate">
@@ -641,7 +644,7 @@ export function MovieDetailPage({
                         </div>
                         {active && (
                           <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#E50914] text-white shrink-0">
-                            Đang xem
+                            {t("detail.watchingSeason")}
                           </span>
                         )}
                       </button>
@@ -666,7 +669,7 @@ export function MovieDetailPage({
                 }`}
               >
                 <Tv className="w-4 h-4" />
-                Tập phim
+                {t("detail.tabEpisodes")}
               </button>
 
               <button
@@ -679,7 +682,7 @@ export function MovieDetailPage({
                 }`}
               >
                 <Users className="w-4 h-4" />
-                Diễn viên ({detail.actors.length})
+                {t("detail.tabCast", { count: detail.actors.length })}
               </button>
             </div>
 
@@ -721,7 +724,7 @@ export function MovieDetailPage({
                                 >
                                   <span className="truncate">
                                     {s.season_number
-                                      ? `Phần ${s.season_number}`
+                                      ? t("detail.season", { num: s.season_number })
                                       : s.name}
                                   </span>
                                   {s.year && (
@@ -762,7 +765,7 @@ export function MovieDetailPage({
                         type="text"
                         value={epSearch}
                         onChange={(e) => setEpSearch(e.target.value)}
-                        placeholder="Tìm tập..."
+                        placeholder={t("detail.searchEpisodePlaceholder")}
                         className="bg-transparent text-xs text-white placeholder-neutral-400 outline-none px-2 w-full"
                       />
                     </div>
@@ -771,7 +774,7 @@ export function MovieDetailPage({
                       type="button"
                       onClick={() => setEpSortDesc((v) => !v)}
                       className="p-2 rounded-xl glass-pill text-neutral-200 hover:text-white cursor-pointer"
-                      title={epSortDesc ? "Đang xếp mới nhất trước" : "Đang xếp từ tập 1"}
+                      title={epSortDesc ? t("detail.sortDesc") : t("detail.sortAsc")}
                     >
                       <ArrowUpDown className="w-4 h-4" />
                     </button>
@@ -781,7 +784,7 @@ export function MovieDetailPage({
                       onClick={() => setCompactMode((v) => !v)}
                       className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl glass-pill text-xs font-semibold text-neutral-200 cursor-pointer"
                     >
-                      <span>Rút gọn</span>
+                      <span>{t("detail.compact")}</span>
                       <span
                         className={`w-8 h-4 rounded-full relative transition-colors ${
                           compactMode ? "bg-[#E50914]" : "bg-white/20"
@@ -800,7 +803,7 @@ export function MovieDetailPage({
                 {/* Episode Grid */}
                 {!currentServer || displayedEpisodes.length === 0 ? (
                   <div className="p-10 rounded-2xl glass-panel text-center text-sm text-neutral-400">
-                    Không có tập phim nào khớp với tìm kiếm.
+                    {t("detail.noMatchingEpisodes")}
                   </div>
                 ) : compactMode ? (
                   <div className="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-8 gap-2.5">
@@ -816,11 +819,7 @@ export function MovieDetailPage({
                               ),
                             )
                           : 0;
-                      const label =
-                        ep.name.toLowerCase().startsWith("tập") ||
-                        ep.name.toLowerCase() === "full"
-                          ? ep.name
-                          : `Tập ${ep.name}`;
+                      const label = episodeLabel(lang, ep.name);
 
                       return (
                         <button
@@ -842,7 +841,7 @@ export function MovieDetailPage({
                           }`}
                           title={
                             prog && prog.position_secs > 5
-                              ? `${label} · Đã xem ${formatTimestamp(prog.position_secs)}`
+                              ? t("detail.watchedAtTooltip", { label, time: formatTimestamp(prog.position_secs) })
                               : label
                           }
                         >
@@ -874,11 +873,7 @@ export function MovieDetailPage({
                               ),
                             )
                           : 0;
-                      const label =
-                        ep.name.toLowerCase().startsWith("tập") ||
-                        ep.name.toLowerCase() === "full"
-                          ? ep.name
-                          : `Tập ${ep.name}`;
+                      const label = episodeLabel(lang, ep.name);
 
                       return (
                         <button
@@ -918,7 +913,7 @@ export function MovieDetailPage({
 
                             {isCurrent && (
                               <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-amber-400 text-black text-[10px] font-extrabold">
-                                Đang chiếu
+                                {t("detail.nowPlayingBadge")}
                               </span>
                             )}
 
@@ -960,7 +955,7 @@ export function MovieDetailPage({
               <div className="rounded-2xl glass-panel p-6">
                 {detail.actors.length === 0 ? (
                   <p className="text-sm text-neutral-400">
-                    Chưa có thông tin diễn viên.
+                    {t("detail.noCast")}
                   </p>
                 ) : (
                   <div className="flex flex-wrap gap-2.5">

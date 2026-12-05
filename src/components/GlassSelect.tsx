@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown } from "lucide-react";
+import { useI18n } from "../i18n";
 
 export interface GlassSelectOption {
   value: string;
@@ -20,11 +21,13 @@ export function GlassSelect({
   value,
   options,
   onChange,
-  placeholder = "Chọn...",
+  placeholder,
   className = "",
   menuClassName = "",
   disabled = false,
 }: GlassSelectProps) {
+  const { t } = useI18n();
+  const resolvedPlaceholder = placeholder ?? t("common.select");
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
@@ -60,7 +63,7 @@ export function GlassSelect({
             : "bg-white/[0.06] hover:bg-white/[0.11] border-white/[0.1] text-neutral-100"
         }`}
       >
-        <span className="truncate">{selected?.label ?? placeholder}</span>
+        <span className="truncate">{selected?.label ?? resolvedPlaceholder}</span>
         <ChevronDown
           className={`w-3.5 h-3.5 text-neutral-400 shrink-0 transition-transform duration-150 ${
             open ? "rotate-180 text-white" : ""

@@ -1,3 +1,4 @@
+import { useI18n } from "../i18n";
 import { useEffect, useState } from "react";
 import { ChevronLeft, ChevronRight, Search } from "lucide-react";
 import type { MovieSummary, PaginatedMovies } from "../types/movie";
@@ -19,6 +20,7 @@ export function SearchPage({
   onPlayQuick,
   onToggleFavorite,
 }: SearchPageProps) {
+  const { t } = useI18n();
   const [page, setPage] = useState(1);
   const [data, setData] = useState<PaginatedMovies | null>(null);
   const [loading, setLoading] = useState(false);
@@ -45,7 +47,7 @@ export function SearchPage({
       })
       .catch((err) => {
         if (!cancelled) {
-          setError(typeof err === "string" ? err : "Lỗi khi tìm kiếm phim.");
+          setError(typeof err === "string" ? err : "");
         }
       })
       .finally(() => {
@@ -65,11 +67,11 @@ export function SearchPage({
         <Search className="w-6 h-6 text-[#E50914]" />
         <div>
           <h1 className="text-2xl font-extrabold text-white">
-            Kết quả tìm kiếm: “{keyword}”
+            {t("search.title", { keyword })}
           </h1>
           {data && (
             <p className="text-xs text-neutral-400 mt-0.5">
-              Tìm thấy {data.pagination.total_items} kết quả
+              {t("search.count", { count: data.pagination.total_items })}
             </p>
           )}
         </div>
@@ -84,11 +86,11 @@ export function SearchPage({
             />
           ))}
         </div>
-      ) : error ? (
-        <div className="py-20 text-center text-red-400 text-sm">{error}</div>
+      ) : error !== null ? (
+        <div className="py-20 text-center text-red-400 text-sm">{error || t("search.errorLoad")}</div>
       ) : !data || data.items.length === 0 ? (
         <div className="py-24 text-center text-neutral-400 text-sm">
-          Không có bộ phim nào phù hợp với từ khóa “{keyword}”.
+          {t("search.empty", { keyword })}
         </div>
       ) : (
         <>
@@ -114,10 +116,10 @@ export function SearchPage({
                 className="inline-flex items-center gap-1 px-4 py-2 rounded bg-[#242424] hover:bg-white/15 disabled:opacity-35 disabled:pointer-events-none text-xs font-semibold text-white cursor-pointer"
               >
                 <ChevronLeft className="w-4 h-4" />
-                Trang trước
+                {t("common.prevPage")}
               </button>
               <span className="text-xs text-neutral-300 font-medium px-2">
-                Trang {page} / {totalPages}
+                {t("common.pageOf", { page, total: totalPages })}
               </span>
               <button
                 type="button"
@@ -125,7 +127,7 @@ export function SearchPage({
                 onClick={() => setPage((p) => p + 1)}
                 className="inline-flex items-center gap-1 px-4 py-2 rounded bg-[#242424] hover:bg-white/15 disabled:opacity-35 disabled:pointer-events-none text-xs font-semibold text-white cursor-pointer"
               >
-                Trang sau
+                {t("common.nextPage")}
                 <ChevronRight className="w-4 h-4" />
               </button>
             </div>

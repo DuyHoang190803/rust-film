@@ -51,6 +51,7 @@ impl Default for UserData {
             settings: AppSettings {
                 api_base_url: DEFAULT_API_BASE_URL.to_string(),
                 tmdb_api_key: String::new(),
+                language: "vi".to_string(),
             },
             history: Vec::new(),
             favorites: Vec::new(),
@@ -76,6 +77,9 @@ impl UserStore {
 
         if validate_and_normalize_base_url(&data.settings.api_base_url).is_err() {
             data.settings.api_base_url = DEFAULT_API_BASE_URL.to_string();
+        }
+        if data.settings.language != "vi" && data.settings.language != "en" {
+            data.settings.language = "vi".to_string();
         }
 
         // Backfill per-episode map for entries saved before per-episode tracking existed
@@ -145,6 +149,24 @@ impl UserStore {
         let mut guard = self.data.lock().unwrap();
         guard.settings.tmdb_api_key = trimmed;
         self.persist_locked(&guard)?;
+        Ok(guard.clone())
+    }
+
+    pub fn get_language(&self) -> String {
+        self.data.lock().unwrap().settings.language.clone()
+    }
+
+    pub fn set_language(&self, lang: &str) -> Result<UserData, String> {
+        let normalized = lang.trim().to_lowercase();
+        if normalized != "vi" && normalized != "en" {
+            return Err("Unsupported language".to_string());
+        }
+        let mut guard = self.data.lock().unwrap();
+        let previous = std::mem::replace(&mut guard.settings.language, normalized);
+        if let Err(error) = self.persist_locked(&guard) {
+            guard.settings.language = previous;
+            return Err(error);
+        }
         Ok(guard.clone())
     }
 
@@ -534,6 +556,11 @@ mod tests {
         {
             let store = UserStore::load_or_create(&dir);
             assert_eq!(store.get_tmdb_api_key(), "");
+            assert_eq!(store.get_language(), "vi");
+
+            assert!(store.set_language("fr").is_err());
+            let lang_data = store.set_language("en").unwrap();
+            assert_eq!(lang_data.settings.language, "en");
 
             let data = store.set_tmdb_api_key("  abc123key  ").unwrap();
             assert_eq!(data.settings.tmdb_api_key, "abc123key");
@@ -613,6 +640,7 @@ mod tests {
         let reloaded = UserStore::load_or_create(&dir);
         let data = reloaded.get_user_data();
         assert_eq!(data.settings.tmdb_api_key, "abc123key");
+        assert_eq!(data.settings.language, "en");
         let bb = data.ratings.get("tv:1396").unwrap();
         assert!(bb.watched);
         assert_eq!(bb.user_rating, Some(9));

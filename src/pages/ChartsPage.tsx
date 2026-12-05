@@ -1,3 +1,4 @@
+import { displayTitle, useI18n } from "../i18n";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   CheckCircle2,
@@ -57,9 +58,6 @@ interface ChartsPageProps {
 
 interface ChartDefinition {
   id: TmdbChartId;
-  title: string;
-  shortTitle: string;
-  subtitle: string;
   mediaKind: "movie" | "tv" | "all";
   icon: typeof Trophy;
 }
@@ -67,41 +65,26 @@ interface ChartDefinition {
 const CHART_DEFINITIONS: ChartDefinition[] = [
   {
     id: "top_movies",
-    title: "Top 250 Phim Lẻ",
-    shortTitle: "Top 250 Movies",
-    subtitle: "Xếp hạng phim điện ảnh xuất sắc nhất (IMDb & TMDB)",
     mediaKind: "movie",
     icon: Trophy,
   },
   {
     id: "top_tv",
-    title: "Top 250 Phim Bộ",
-    shortTitle: "Top 250 TV Shows",
-    subtitle: "Series truyền hình được đánh giá cao nhất mọi thời đại",
     mediaKind: "tv",
     icon: Tv,
   },
   {
     id: "popular_movies",
-    title: "Phim Lẻ Phổ Biến",
-    shortTitle: "Popular Movies",
-    subtitle: "Những bộ phim điện ảnh đang được quan tâm nhất",
     mediaKind: "movie",
     icon: Film,
   },
   {
     id: "popular_tv",
-    title: "Phim Bộ Phổ Biến",
-    shortTitle: "Popular TV Shows",
-    subtitle: "Series đang thịnh hành và nhiều lượt theo dõi nhất",
     mediaKind: "tv",
     icon: Tv,
   },
   {
     id: "trending_all",
-    title: "Xu Hướng Tuần",
-    shortTitle: "Trending Week",
-    subtitle: "Bảng xếp hạng phim lẻ & series nóng nhất tuần qua",
     mediaKind: "all",
     icon: Flame,
   },
@@ -109,36 +92,16 @@ const CHART_DEFINITIONS: ChartDefinition[] = [
 
 const YEAR_OPTIONS = (() => {
   const current = new Date().getFullYear();
-  const opts = [{ value: "", label: "Tất cả năm" }];
+  const opts: { value: string; label: string }[] = [];
   for (let y = current; y >= 1970; y--) {
     opts.push({ value: String(y), label: String(y) });
   }
   return opts;
 })();
 
-const MIN_RATING_OPTIONS = [
-  { value: "", label: "Mọi điểm số" },
-  { value: "8.5", label: "Từ 8.5 trở lên" },
-  { value: "8.0", label: "Từ 8.0 trở lên" },
-  { value: "7.5", label: "Từ 7.5 trở lên" },
-  { value: "7.0", label: "Từ 7.0 trở lên" },
-  { value: "6.0", label: "Từ 6.0 trở lên" },
-];
-
-const SORT_OPTIONS = [
-  { value: "rank", label: "Thứ hạng mặc định" },
-  { value: "rating_desc", label: "Điểm IMDb / TMDB cao nhất" },
-  { value: "votes_desc", label: "Nhiều lượt đánh giá nhất" },
-  { value: "year_desc", label: "Mới phát hành trước" },
-  { value: "my_rating_desc", label: "Điểm của tôi cao nhất" },
-];
-
-const PERSONAL_FILTER_OPTIONS = [
-  { value: "all", label: "Tất cả phim" },
-  { value: "watched", label: "Đã xem" },
-  { value: "unwatched", label: "Chưa xem" },
-  { value: "rated", label: "Tôi đã chấm điểm" },
-];
+const MIN_RATINGS = ["8.5", "8.0", "7.5", "7.0", "6.0"];
+const SORTS = ["rank", "rating_desc", "votes_desc", "year_desc", "my_rating_desc"] as const;
+const PERSONAL_FILTERS = ["all", "watched", "unwatched", "rated"] as const;
 
 export function ChartsPage({
   userData,
@@ -148,6 +111,7 @@ export function ChartsPage({
   onToggleWatched,
   onShowToast,
 }: ChartsPageProps) {
+  const { lang, t } = useI18n();
   const hasTmdbKey = userData.settings.tmdb_api_key.trim().length > 0;
 
   // Onboarding TMDB API key state
@@ -194,15 +158,17 @@ export function ChartsPage({
     setKeyInput(userData.settings.tmdb_api_key);
   }, [userData.settings.tmdb_api_key]);
 
-  // Load genres whenever media kind switches
+  // TMDB returns localized genre names.
   useEffect(() => {
     if (!hasTmdbKey) return;
     const kind = currentDef.mediaKind === "tv" ? "tv" : "movie";
+    let cancelled = false;
     tauriApi
       .getTmdbGenres(kind)
-      .then(setGenres)
-      .catch(() => setGenres([]));
-  }, [hasTmdbKey, currentDef.mediaKind]);
+      .then((result) => { if (!cancelled) setGenres(result); })
+      .catch(() => { if (!cancelled) setGenres([]); });
+    return () => { cancelled = true; };
+  }, [hasTmdbKey, currentDef.mediaKind, lang]);
 
   const fetchChart = useCallback(async () => {
     if (!hasTmdbKey) return;
@@ -225,7 +191,7 @@ export function ChartsPage({
       setError(
         typeof err === "string"
           ? err
-          : "Không thể tải bảng xếp hạng từ TMDB. Vui lòng thử lại.",
+          : "",
       );
     } finally {
       setLoading(false);
@@ -239,6 +205,7 @@ export function ChartsPage({
     minRating,
     sortBy,
     submittedQuery,
+    lang,
   ]);
 
   useEffect(() => {
@@ -366,14 +333,14 @@ export function ChartsPage({
         setPickerState({ item, candidates: res.candidates });
       } else {
         onShowToast(
-          `Hiện chưa tìm thấy "${item.title}" trong nguồn VSMOV.`,
+          t("charts.vsmovNotFound", { title: item.title }),
         );
       }
     } catch (err) {
       onShowToast(
         typeof err === "string"
           ? err
-          : "Không thể tìm phim trên VSMOV lúc này.",
+          : t("charts.vsmovResolveError"),
       );
     } finally {
       setResolvingId(null);
@@ -390,7 +357,7 @@ export function ChartsPage({
       setKeyTestResult({
         ok: false,
         latency_ms: 0,
-        error: typeof err === "string" ? err : "Lỗi kiểm tra TMDB Key.",
+        error: typeof err === "string" ? err : t("charts.testKeyError"),
       });
     } finally {
       setTestingKey(false);
@@ -404,9 +371,9 @@ export function ChartsPage({
     try {
       const next = await tauriApi.updateTmdbApiKey(clean);
       onUserDataChange(next);
-      onShowToast("Đã lưu TMDB API Key!");
+      onShowToast(t("charts.keySaved"));
     } catch (err) {
-      onShowToast(typeof err === "string" ? err : "Không thể lưu TMDB Key.");
+      onShowToast(typeof err === "string" ? err : t("charts.keySaveError"));
     } finally {
       setSavingKey(false);
     }
@@ -414,10 +381,10 @@ export function ChartsPage({
 
   const genreOptions = useMemo(
     () => [
-      { value: "", label: "Tất cả thể loại" },
+      { value: "", label: t("browse.allGenres") },
       ...genres.map((g) => ({ value: String(g.id), label: g.name })),
     ],
-    [genres],
+    [genres, t],
   );
 
   // Onboarding View if TMDB key not configured yet
@@ -434,35 +401,31 @@ export function ChartsPage({
                 VSMOV × IMDb CHARTS
               </span>
               <h1 className="text-2xl sm:text-3xl font-extrabold text-white mt-1">
-                Kích hoạt Bảng xếp hạng Top 250 Phim & Series
+                {t("charts.onboarding.title")}
               </h1>
               <p className="text-sm text-neutral-300 mt-2 leading-relaxed">
-                Để hiển thị đầy đủ Top 250 Phim Lẻ, Top 250 Phim Bộ, bộ lọc đa
-                tiêu chí và điểm IMDb chính thức kết hợp đánh giá cá nhân, hãy
-                nhập{" "}
-                <strong className="text-white">TMDB API Key miễn phí</strong>{" "}
-                (hỗ trợ cả API Key v3 lẫn Read Access Token v4).
+                {t("charts.onboarding.desc")}
               </p>
             </div>
           </div>
 
           <div className="rounded-2xl bg-black/35 border border-white/10 p-4 text-xs text-neutral-300 space-y-1.5">
             <p className="font-semibold text-white">
-              Cách lấy API Key miễn phí trong 30 giây:
+              {t("charts.onboarding.guideTitle")}
             </p>
             <p>
-              1. Đăng nhập tài khoản miễn phí tại{" "}
+              {t("charts.onboarding.step1")}{" "}
               <span className="text-amber-300 font-mono">
                 themoviedb.org/settings/api
               </span>
             </p>
-            <p>2. Tạo API Key (Developer) → Copy &ldquo;API Key&rdquo; hoặc &ldquo;API Read Access Token&rdquo;.</p>
-            <p>3. Dán vào ô bên dưới và bấm Lưu &amp; Mở khóa.</p>
+            <p>{t("charts.onboarding.step2")}</p>
+            <p>{t("charts.onboarding.step3")}</p>
           </div>
 
           <div className="space-y-3">
             <label className="block text-xs font-semibold uppercase tracking-wider text-neutral-400">
-              TMDB API Key / Bearer Token
+              {t("charts.onboarding.label")}
             </label>
             <div className="flex flex-col sm:flex-row gap-3">
               <div className="relative flex-1">
@@ -471,7 +434,7 @@ export function ChartsPage({
                   type="password"
                   value={keyInput}
                   onChange={(e) => setKeyInput(e.target.value)}
-                  placeholder="Nhập TMDB API Key hoặc v4 Bearer Token..."
+                  placeholder={t("charts.onboarding.placeholder")}
                   className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-black/45 border border-white/15 text-sm text-white placeholder:text-neutral-500 focus:outline-none focus:border-amber-400"
                 />
               </div>
@@ -481,7 +444,7 @@ export function ChartsPage({
                 onClick={handleTestKey}
                 className="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold text-white cursor-pointer disabled:opacity-50"
               >
-                {testingKey ? "Đang kiểm tra..." : "Kiểm tra"}
+                {testingKey ? t("charts.onboarding.testing") : t("charts.onboarding.test")}
               </button>
               <button
                 type="button"
@@ -489,7 +452,7 @@ export function ChartsPage({
                 onClick={handleSaveKey}
                 className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#E50914] to-[#f97316] text-xs font-bold text-white cursor-pointer disabled:opacity-50"
               >
-                {savingKey ? "Đang lưu..." : "Lưu & Mở khóa"}
+                {savingKey ? t("charts.onboarding.saving") : t("charts.onboarding.saveUnlock")}
               </button>
             </div>
 
@@ -502,7 +465,7 @@ export function ChartsPage({
                 }`}
               >
                 {keyTestResult.ok
-                  ? `Kết nối TMDB thành công (${keyTestResult.latency_ms} ms). Bấm "Lưu & Mở khóa" để bắt đầu!`
+                  ? t("charts.onboarding.testOk", { ms: keyTestResult.latency_ms })
                   : keyTestResult.error}
               </div>
             )}
@@ -523,14 +486,14 @@ export function ChartsPage({
                 IMDb × TMDB CHARTS
               </span>
               <span className="text-xs text-neutral-400">
-                Đồng bộ đánh giá cá nhân &amp; xem trực tiếp trên VSMOV
+                {t("charts.eyebrowSub")}
               </span>
             </div>
             <h1 className="text-2xl sm:text-4xl font-extrabold text-white tracking-tight mt-2">
-              {currentDef.title}
+              {t(`charts.def.${currentDef.id}.title`)}
             </h1>
             <p className="text-sm text-neutral-400 mt-1">
-              {currentDef.subtitle}
+              {t(`charts.def.${currentDef.id}.sub`)}
             </p>
           </div>
 
@@ -540,7 +503,7 @@ export function ChartsPage({
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-medium text-neutral-300 hover:text-white cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            Đặt lại bộ lọc
+            {t("browse.resetFilters")}
           </button>
         </div>
 
@@ -554,8 +517,11 @@ export function ChartsPage({
           </div>
           <div className="flex flex-wrap items-center justify-between text-[11px] font-bold tracking-wider uppercase text-neutral-300">
             <span>
-              {insights.watchedInPage} / {insights.pageCount || 0} TRONG TRANG ĐÃ
-              XEM · TỔNG {insights.totalWatchedAll} PHIM ĐÃ ĐÁNH DẤU
+              {t("charts.watchedSummary", {
+                inPage: insights.watchedInPage,
+                pageCount: insights.pageCount,
+                totalWatched: insights.totalWatchedAll,
+              })}
             </span>
             <span className="text-amber-400">{insights.watchedPct}%</span>
           </div>
@@ -577,7 +543,7 @@ export function ChartsPage({
                 type="text"
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
-                placeholder="Tìm kiếm phim / series trên TMDB..."
+                placeholder={t("charts.searchPlaceholder")}
                 className="w-full pl-9 pr-8 py-2 rounded-xl bg-white/[0.06] border border-white/[0.1] text-xs text-white placeholder:text-neutral-500 focus:outline-none focus:border-amber-400/70"
               />
               {searchInput && (
@@ -588,7 +554,7 @@ export function ChartsPage({
                     setSubmittedQuery("");
                     setPageNum(1);
                   }}
-                  aria-label="Xóa tìm kiếm"
+                  aria-label={t("charts.clearSearch")}
                   className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-white cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
@@ -606,12 +572,12 @@ export function ChartsPage({
               }`}
             >
               <SlidersHorizontal className="w-3.5 h-3.5" />
-              Bộ lọc
+              {t("charts.filtersBtn")}
             </button>
 
             <span className="text-xs text-neutral-400">
               {chartData
-                ? `${chartData.total_results.toLocaleString("vi-VN")} kết quả`
+                ? t("charts.resultsCount", { count: chartData.total_results.toLocaleString(lang) })
                 : ""}
             </span>
           </div>
@@ -623,7 +589,7 @@ export function ChartsPage({
                 setSortBy(val);
                 setPageNum(1);
               }}
-              options={SORT_OPTIONS}
+              options={SORTS.map((value) => ({ value, label: t(`charts.sort.${value}`) }))}
               className="w-48"
             />
 
@@ -631,7 +597,7 @@ export function ChartsPage({
               <button
                 type="button"
                 onClick={() => setViewMode("list")}
-                aria-label="Chế độ danh sách"
+                aria-label={t("charts.listViewAria")}
                 className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
                   viewMode === "list"
                     ? "bg-white/15 text-white"
@@ -643,7 +609,7 @@ export function ChartsPage({
               <button
                 type="button"
                 onClick={() => setViewMode("grid")}
-                aria-label="Chế độ lưới"
+                aria-label={t("charts.gridViewAria")}
                 className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
                   viewMode === "grid"
                     ? "bg-white/15 text-white"
@@ -667,7 +633,7 @@ export function ChartsPage({
               }}
               options={genreOptions}
               disabled={currentDef.mediaKind === "all" && !submittedQuery}
-              placeholder="Thể loại"
+              placeholder={t("charts.genrePlaceholder")}
             />
             <GlassSelect
               value={year}
@@ -675,8 +641,8 @@ export function ChartsPage({
                 setYear(val);
                 setPageNum(1);
               }}
-              options={YEAR_OPTIONS}
-              placeholder="Năm phát hành"
+              options={[{ value: "", label: t("browse.allYears") }, ...YEAR_OPTIONS]}
+              placeholder={t("charts.yearPlaceholder")}
             />
             <GlassSelect
               value={minRating}
@@ -684,14 +650,17 @@ export function ChartsPage({
                 setMinRating(val);
                 setPageNum(1);
               }}
-              options={MIN_RATING_OPTIONS}
-              placeholder="Điểm tối thiểu"
+              options={[
+                { value: "", label: t("charts.minRating.all") },
+                ...MIN_RATINGS.map((value) => ({ value, label: t("charts.minRating.gte", { score: value }) })),
+              ]}
+              placeholder={t("charts.minRatingPlaceholder")}
             />
             <GlassSelect
               value={personalFilter}
               onChange={setPersonalFilter}
-              options={PERSONAL_FILTER_OPTIONS}
-              placeholder="Trạng thái xem"
+              options={PERSONAL_FILTERS.map((value) => ({ value, label: t(`charts.personal.${value}`) }))}
+              placeholder={t("charts.statusPlaceholder")}
             />
           </div>
         )}
@@ -710,24 +679,24 @@ export function ChartsPage({
                 />
               ))}
             </div>
-          ) : error ? (
+          ) : error !== null ? (
             <div className="rounded-2xl bg-[#16141a]/90 border border-red-500/30 p-6 text-center space-y-3">
-              <p className="text-sm text-red-300">{error}</p>
+              <p className="text-sm text-red-300">{error || t("charts.errorLoad")}</p>
               <button
                 type="button"
                 onClick={fetchChart}
                 className="px-4 py-2 rounded-xl bg-[#E50914] text-xs font-bold text-white cursor-pointer"
               >
-                Thử lại
+                {t("common.retry")}
               </button>
             </div>
           ) : displayedItems.length === 0 ? (
             <div className="rounded-2xl bg-[#16141a]/90 border border-white/[0.08] p-10 text-center space-y-2">
               <p className="text-base font-semibold text-white">
-                Không có phim nào khớp bộ lọc hiện tại
+                {t("charts.emptyTitle")}
               </p>
               <p className="text-xs text-neutral-400">
-                Hãy thử đổi bộ lọc hoặc chuyển sang trang tiếp theo.
+                {t("charts.emptySub")}
               </p>
             </div>
           ) : viewMode === "list" ? (
@@ -798,7 +767,7 @@ export function ChartsPage({
                             )}
                           {item.year && <span>{item.year}</span>}
                           <span className="px-1.5 py-0.5 rounded bg-white/[0.06] text-[10px] font-semibold uppercase text-neutral-300">
-                            {item.media_type === "tv" ? "Series" : "Movie"}
+                            {item.media_type === "tv" ? t("charts.typeSeries") : t("charts.typeMovie")}
                           </span>
                         </div>
 
@@ -846,7 +815,7 @@ export function ChartsPage({
                                   : "text-sky-400"
                               }`}
                             />
-                            {myScore !== null ? `${myScore}/10` : "Chấm điểm"}
+                            {myScore !== null ? `${myScore}/10` : t("detail.rateBtn")}
                           </button>
 
                           <button
@@ -870,12 +839,12 @@ export function ChartsPage({
                             {watched ? (
                               <>
                                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                                Đã xem
+                                {t("detail.watched")}
                               </>
                             ) : (
                               <>
                                 <Eye className="w-3.5 h-3.5" />
-                                Đánh dấu đã xem
+                                {t("detail.markWatched")}
                               </>
                             )}
                           </button>
@@ -900,12 +869,12 @@ export function ChartsPage({
                         {isResolving ? (
                           <>
                             <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                            Đang tìm...
+                            {t("charts.resolving")}
                           </>
                         ) : (
                           <>
                             <Play className="w-3.5 h-3.5 fill-white" />
-                            Xem VSMOV
+                            {t("charts.watchVsmov")}
                           </>
                         )}
                       </button>
@@ -1000,7 +969,7 @@ export function ChartsPage({
                             className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-[11px] font-semibold text-sky-300 cursor-pointer"
                           >
                             <Star className="w-3 h-3" />
-                            {myScore ? `${myScore}/10` : "Chấm"}
+                            {myScore ? `${myScore}/10` : t("charts.rateShort")}
                           </button>
                           <button
                             type="button"
@@ -1014,7 +983,7 @@ export function ChartsPage({
                                 posterUrl: item.poster_url,
                               })
                             }
-                            aria-label="Đánh dấu đã xem"
+                            aria-label={watched ? t("detail.watched") : t("detail.markWatched")}
                             className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer ${
                               watched
                                 ? "bg-emerald-500/20 text-emerald-300"
@@ -1059,11 +1028,11 @@ export function ChartsPage({
                 className="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-semibold text-white cursor-pointer disabled:opacity-40 disabled:pointer-events-none"
               >
                 <ChevronLeft className="w-4 h-4" />
-                Trang trước
+                {t("common.prevPage")}
               </button>
 
               <span className="text-xs font-semibold text-neutral-300 px-3">
-                Trang {pageNum} / {chartData.total_pages}
+                {t("common.pageOf", { page: pageNum, total: chartData.total_pages })}
               </span>
 
               <button
@@ -1075,7 +1044,7 @@ export function ChartsPage({
                 }}
                 className="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-semibold text-white cursor-pointer disabled:opacity-40 disabled:pointer-events-none"
               >
-                Trang sau
+                {t("common.nextPage")}
                 <ChevronRight className="w-4 h-4" />
               </button>
             </div>
@@ -1088,13 +1057,13 @@ export function ChartsPage({
           <div className="rounded-2xl bg-[#16141a]/90 border border-white/[0.08] p-5 space-y-4">
             <div className="flex items-center gap-2">
               <span className="w-1 h-5 rounded-full bg-amber-400" />
-              <h2 className="text-base font-bold text-white">Chart insights</h2>
+              <h2 className="text-base font-bold text-white">{t("charts.insightsTitle")}</h2>
             </div>
 
             <div className="space-y-2">
               <div className="flex items-center justify-between text-xs">
                 <span className="font-semibold text-neutral-300">
-                  Điểm TB bảng xếp hạng
+                  {t("charts.avgChartScore")}
                 </span>
                 <span className="inline-flex items-center gap-1 font-bold text-white">
                   <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
@@ -1118,7 +1087,7 @@ export function ChartsPage({
             <div className="space-y-2">
               <div className="flex items-center justify-between text-xs">
                 <span className="font-semibold text-neutral-300">
-                  Điểm TB của bạn ({insights.totalRatedCount} phim)
+                  {t("charts.avgMyScore", { count: insights.totalRatedCount })}
                 </span>
                 <span className="inline-flex items-center gap-1 font-bold text-sky-300">
                   <Star className="w-3.5 h-3.5 fill-sky-400 text-sky-400" />
@@ -1146,10 +1115,10 @@ export function ChartsPage({
               <span className="w-1 h-5 rounded-full bg-[#E50914]" />
               <div>
                 <p className="text-[10px] font-bold uppercase tracking-wider text-neutral-400">
-                  Khám phá thêm
+                  {t("charts.exploreMore")}
                 </p>
                 <h2 className="text-base font-bold text-white leading-tight">
-                  Bảng xếp hạng phổ biến
+                  {t("charts.popularCharts")}
                 </h2>
               </div>
             </div>
@@ -1171,10 +1140,10 @@ export function ChartsPage({
                   >
                     <div className="min-w-0">
                       <p className="text-xs font-bold text-white truncate">
-                        {def.title}
+                        {t(`charts.def.${def.id}.title`)}
                       </p>
                       <p className="text-[11px] text-neutral-400 truncate mt-0.5">
-                        {def.shortTitle}
+                        {t(`charts.def.${def.id}.short`)}
                       </p>
                     </div>
                     <div
@@ -1206,10 +1175,10 @@ export function ChartsPage({
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h3 className="text-base font-bold text-white">
-                  Chọn đúng bản phim trên VSMOV
+                  {t("charts.pickerTitle")}
                 </h3>
                 <p className="text-xs text-neutral-400 mt-0.5">
-                  Tìm thấy {pickerState.candidates.length} kết quả gần khớp cho{" "}
+                  {t("charts.pickerSub", { count: pickerState.candidates.length })}{" "}
                   <strong className="text-neutral-200">
                     {pickerState.item.title}
                   </strong>
@@ -1227,6 +1196,7 @@ export function ChartsPage({
             <div className="max-h-80 overflow-y-auto space-y-2 pr-1">
               {pickerState.candidates.map((cand) => {
                 const thumb = pickPosterUrl(cand.poster_url, cand.thumb_url);
+                const { primary, secondary } = displayTitle(lang, cand.name, cand.origin_name);
                 return (
                   <button
                     key={cand.slug}
@@ -1241,7 +1211,7 @@ export function ChartsPage({
                       {thumb ? (
                         <img
                           src={thumb}
-                          alt={cand.name}
+                          alt={primary}
                           className="w-full h-full object-cover"
                         />
                       ) : (
@@ -1252,10 +1222,10 @@ export function ChartsPage({
                     </div>
                     <div className="min-w-0 flex-1">
                       <p className="text-xs font-bold text-white truncate">
-                        {cand.name}
+                        {primary}
                       </p>
                       <p className="text-[11px] text-neutral-400 truncate">
-                        {cand.origin_name} {cand.year ? `(${cand.year})` : ""}
+                        {secondary} {cand.year ? `(${cand.year})` : ""}
                       </p>
                     </div>
                     <ExternalLink className="w-4 h-4 text-neutral-400 shrink-0" />

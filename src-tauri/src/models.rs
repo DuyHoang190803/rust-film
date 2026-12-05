@@ -394,11 +394,17 @@ pub struct BrowseParams {
 // Local User Data & Settings DTOs
 // ============================================================================
 
+fn default_language() -> String {
+    "vi".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
     pub api_base_url: String,
     #[serde(default)]
     pub tmdb_api_key: String,
+    #[serde(default = "default_language")]
+    pub language: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

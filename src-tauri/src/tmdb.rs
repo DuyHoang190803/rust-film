@@ -210,11 +210,12 @@ pub async fn get_genres(
     client: &VsmovClient,
     api_key: &str,
     media_type: &str,
+    lang: &str,
 ) -> Result<Vec<TmdbGenre>, String> {
     let kind = if media_type == "tv" { "tv" } else { "movie" };
     let path = format!("genre/{kind}/list");
     let env: TmdbGenresEnvelope =
-        tmdb_get_cached(client, api_key, &path, &[("language", "vi-VN")], TMDB_LONG_TTL).await?;
+        tmdb_get_cached(client, api_key, &path, &[("language", lang)], TMDB_LONG_TTL).await?;
     Ok(env.genres)
 }
 
@@ -281,6 +282,7 @@ pub async fn get_chart(
     imdb_store: &ImdbRatingsStore,
     api_key: &str,
     params: TmdbChartParams,
+    lang: &str,
 ) -> Result<TmdbChartPage, String> {
     let page = params.page.unwrap_or(1).max(1);
     let page_str = page.to_string();
@@ -312,7 +314,7 @@ pub async fn get_chart(
             "search/movie"
         };
         let mut q_params = vec![
-            ("language", "vi-VN"),
+            ("language", lang),
             ("page", page_str.as_str()),
             ("query", query_trimmed.as_str()),
         ];
@@ -332,7 +334,7 @@ pub async fn get_chart(
             client,
             api_key,
             "trending/all/week",
-            &[("language", "vi-VN"), ("page", page_str.as_str())],
+            &[("language", lang), ("page", page_str.as_str())],
             TMDB_CHART_TTL,
         )
         .await?
@@ -347,7 +349,7 @@ pub async fn get_chart(
             client,
             api_key,
             preset_path,
-            &[("language", "vi-VN"), ("page", page_str.as_str())],
+            &[("language", lang), ("page", page_str.as_str())],
             TMDB_CHART_TTL,
         )
         .await?
@@ -370,7 +372,7 @@ pub async fn get_chart(
         };
 
         let mut d_params = vec![
-            ("language", "vi-VN"),
+            ("language", lang),
             ("page", page_str.as_str()),
             ("sort_by", sort_val),
             ("vote_count.gte", min_votes),

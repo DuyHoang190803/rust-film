@@ -2,6 +2,7 @@ import { memo, useState } from "react";
 import { Check, Film, Play, Plus, Star, X } from "lucide-react";
 import type { MovieSummary } from "../types/movie";
 import { pickPosterUrl } from "../services/tauriApi";
+import { displayTitle, useI18n } from "../i18n";
 
 interface MovieCardProps {
   movie: MovieSummary;
@@ -24,9 +25,11 @@ export const MovieCard = memo(function MovieCard({
   onToggleFavorite,
   onRemoveHistory,
 }: MovieCardProps) {
+  const { lang, t } = useI18n();
   const [imgError, setImgError] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const imgUrl = pickPosterUrl(movie.poster_url, movie.thumb_url);
+  const titles = displayTitle(lang, movie.name, movie.origin_name);
 
   return (
     <div
@@ -54,7 +57,7 @@ export const MovieCard = memo(function MovieCard({
           <div className="w-full h-full flex flex-col items-center justify-center p-3 text-center bg-gradient-to-b from-neutral-800 to-neutral-900 text-neutral-400">
             <Film className="w-8 h-8 mb-2 opacity-50" />
             <span className="text-xs font-medium line-clamp-3 text-neutral-300">
-              {movie.name}
+              {titles.primary}
             </span>
           </div>
         )}
@@ -86,7 +89,7 @@ export const MovieCard = memo(function MovieCard({
               onRemoveHistory(movie.slug);
             }}
             className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 w-6 h-6 rounded-full bg-black/80 hover:bg-[#E50914] text-white flex items-center justify-center transition-opacity duration-150 cursor-pointer z-10"
-            title="Xóa khỏi Tiếp tục xem"
+            title={t("card.removeHistory")}
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -121,7 +124,7 @@ export const MovieCard = memo(function MovieCard({
                   onPlayQuick(movie.slug);
                 }}
                 className="w-8 h-8 rounded-full bg-white text-black flex items-center justify-center hover:bg-neutral-200 transition-colors cursor-pointer"
-                title="Phát ngay"
+                title={t("card.playNow")}
               >
                 <Play className="w-4 h-4 fill-black ml-0.5" />
               </button>
@@ -135,7 +138,7 @@ export const MovieCard = memo(function MovieCard({
                   onToggleFavorite(movie);
                 }}
                 className="w-8 h-8 rounded-full bg-black/70 border border-white/40 text-white flex items-center justify-center hover:border-white transition-colors cursor-pointer"
-                title={isFavorite ? "Bỏ yêu thích" : "Thêm vào Danh sách"}
+                title={isFavorite ? t("card.removeFavorite") : t("card.addFavorite")}
               >
                 {isFavorite ? (
                   <Check className="w-4 h-4 text-emerald-400" />
@@ -147,11 +150,11 @@ export const MovieCard = memo(function MovieCard({
           </div>
 
           <h3 className="text-xs sm:text-sm font-bold text-white line-clamp-2 leading-snug">
-            {movie.name}
+            {titles.primary}
           </h3>
-          {movie.origin_name && movie.origin_name !== movie.name && (
+          {titles.secondary && (
             <p className="text-[11px] text-neutral-300 line-clamp-1 mt-0.5">
-              {movie.origin_name}
+              {titles.secondary}
             </p>
           )}
         </div>

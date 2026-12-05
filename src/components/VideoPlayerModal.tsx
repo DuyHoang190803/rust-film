@@ -1,3 +1,4 @@
+import { displayTitle, episodeLabel, useI18n } from "../i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -78,6 +79,7 @@ export function VideoPlayerModal({
   onRecordHistory,
   onUpdateProgress,
 }: VideoPlayerModalProps) {
+  const { lang, t } = useI18n();
   const [serverIndex, setServerIndex] = useState(0);
   const [episodeIndex, setEpisodeIndex] = useState(0);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -203,13 +205,13 @@ export function VideoPlayerModal({
     }
     if (!resumeBannerShownRef.current) {
       resumeBannerShownRef.current = true;
-      const msg = `Tiếp tục từ ${formatTimestamp(target)}`;
+      const msg = t("player.resumeFrom", { time: formatTimestamp(target) });
       setResumeBanner(msg);
       window.setTimeout(() => {
         setResumeBanner((cur) => (cur === msg ? null : cur));
       }, 3200);
     }
-  }, []);
+  }, [t]);
 
   // Record history & prepare per-episode resume point when active episode changes
   useEffect(() => {
@@ -292,10 +294,7 @@ export function VideoPlayerModal({
     if (episodeIndex < activeServer.server_data.length - 1) {
       const nextEp = activeServer.server_data[episodeIndex + 1];
       const label =
-        nextEp.name.toLowerCase().startsWith("tập") ||
-        nextEp.name.toLowerCase() === "full"
-          ? nextEp.name
-          : `Tập ${nextEp.name}`;
+        episodeLabel(lang, nextEp.name);
       setAutoNextPlan({
         kind: "episode",
         label,
@@ -311,18 +310,18 @@ export function VideoPlayerModal({
         .then((nextMovie) => {
           if (nextMovie.episodes.length === 0) return;
           const seasonTitle = nextSeasonItem.season_number
-            ? `Phần ${nextSeasonItem.season_number} · Tập 1`
-            : `${nextMovie.name} · Tập 1`;
+            ? t("detail.season", { num: nextSeasonItem.season_number })
+            : displayTitle(lang, nextMovie.name, nextMovie.origin_name).primary;
           setAutoNextPlan({
             kind: "season",
-            label: seasonTitle,
+            label: `${seasonTitle} · ${episodeLabel(lang, "1")}`,
             nextMovie,
             secondsLeft: 5,
           });
         })
         .catch(() => {});
     }
-  }, [session, activeServer, activeEpisode, episodeIndex, nextSeasonItem]);
+  }, [session, activeServer, activeEpisode, episodeIndex, nextSeasonItem, lang, t]);
 
   // Countdown tick for Auto-Next Episode / Auto-Next Season
   useEffect(() => {
@@ -564,6 +563,7 @@ export function VideoPlayerModal({
   if (!session || !activeServer || !activeEpisode) return null;
 
   const hasPrev = episodeIndex > 0;
+  const movieTitle = displayTitle(lang, session.movie.name, session.movie.origin_name).primary;
   const hasNext = episodeIndex < activeServer.server_data.length - 1;
   const win = getCurrentWindow();
   const fallbackThumb = pickBackdropUrl(
@@ -640,11 +640,8 @@ export function VideoPlayerModal({
         >
           <div data-tauri-drag-region className="min-w-0 flex-1">
             <p className="text-xs font-bold text-white truncate">
-              {session.movie.name} ·{" "}
-              {activeEpisode.name.toLowerCase().startsWith("tập") ||
-              activeEpisode.name.toLowerCase() === "full"
-                ? activeEpisode.name
-                : `Tập ${activeEpisode.name}`}
+              {movieTitle} ·{" "}
+              {episodeLabel(lang, activeEpisode.name)}
             </p>
           </div>
           <div className="flex items-center gap-1 shrink-0">
@@ -657,7 +654,7 @@ export function VideoPlayerModal({
                   )
                 }
                 className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white cursor-pointer"
-                title="Tập tiếp theo"
+                title={t("player.nextTitle")}
               >
                 <ChevronRight className="w-3.5 h-3.5" />
               </button>
@@ -666,8 +663,8 @@ export function VideoPlayerModal({
               type="button"
               onClick={() => getCurrentWindow().minimize().catch(() => {})}
               className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white cursor-pointer"
-              title="Thu nhỏ xuống thanh tác vụ"
-              aria-label="Thu nhỏ xuống thanh tác vụ"
+              title={t("player.minimizeToTaskbar")}
+              aria-label={t("player.minimizeToTaskbar")}
             >
               <Minus className="w-3.5 h-3.5" />
             </button>
@@ -675,7 +672,7 @@ export function VideoPlayerModal({
               type="button"
               onClick={toggleMiniPlayer}
               className="p-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white cursor-pointer"
-              title="Mở rộng về cửa sổ thường"
+              title={t("player.expandMini")}
             >
               <Maximize className="w-3.5 h-3.5" />
             </button>
@@ -683,7 +680,7 @@ export function VideoPlayerModal({
               type="button"
               onClick={handleClose}
               className="p-1.5 rounded-lg bg-white/10 hover:bg-[#E50914] text-white cursor-pointer"
-              title="Đóng trình phát"
+              title={t("player.closePlayer")}
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -717,7 +714,7 @@ export function VideoPlayerModal({
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-sm font-medium transition-colors cursor-pointer shrink-0"
           >
             <ArrowLeft className="w-4 h-4" />
-            Quay lại
+            {t("common.back")}
           </button>
 
           <div
@@ -725,14 +722,11 @@ export function VideoPlayerModal({
             className="min-w-0"
           >
             <h2 className="text-sm sm:text-base font-bold text-white truncate">
-              {session.movie.name}
+              {movieTitle}
             </h2>
             <p className="text-xs text-neutral-300 truncate">
               {activeServer.server_name} ·{" "}
-              {activeEpisode.name.toLowerCase().startsWith("tập") ||
-              activeEpisode.name.toLowerCase() === "full"
-                ? activeEpisode.name
-                : `Tập ${activeEpisode.name}`}
+              {episodeLabel(lang, activeEpisode.name)}
             </p>
           </div>
         </div>
@@ -747,10 +741,10 @@ export function VideoPlayerModal({
                 ? "bg-[#E50914]/20 border-[#E50914]/45 text-white"
                 : "bg-white/10 border-transparent text-neutral-400 hover:text-white"
             }`}
-            title="Tự động chuyển tập / phần tiếp theo"
+            title={t("player.autoNextTitle")}
           >
             <SkipForward className="w-3.5 h-3.5" />
-            <span className="hidden lg:inline">Tự chuyển tập</span>
+            <span className="hidden lg:inline">{t("player.autoNext")}</span>
           </button>
 
           {/* Prev / Next Episode */}
@@ -759,10 +753,10 @@ export function VideoPlayerModal({
             disabled={!hasPrev}
             onClick={() => setEpisodeIndex((i) => Math.max(0, i - 1))}
             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-35 disabled:pointer-events-none text-xs font-medium text-white cursor-pointer"
-            title="Tập trước"
+            title={t("player.prevTitle")}
           >
             <ChevronLeft className="w-4 h-4" />
-            <span className="hidden sm:inline">Trước</span>
+            <span className="hidden sm:inline">{t("player.prev")}</span>
           </button>
 
           <button
@@ -774,9 +768,9 @@ export function VideoPlayerModal({
               )
             }
             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-35 disabled:pointer-events-none text-xs font-medium text-white cursor-pointer"
-            title="Tập tiếp theo"
+            title={t("player.nextTitle")}
           >
-            <span className="hidden sm:inline">Tiếp</span>
+            <span className="hidden sm:inline">{t("player.next")}</span>
             <ChevronRight className="w-4 h-4" />
           </button>
 
@@ -812,7 +806,7 @@ export function VideoPlayerModal({
             }`}
           >
             <ListVideo className="w-4 h-4" />
-            <span className="hidden sm:inline">Danh sách tập</span>
+            <span className="hidden sm:inline">{t("player.episodeList")}</span>
           </button>
 
           {/* Mini-Player (PiP with real subtitles) Toggle */}
@@ -820,7 +814,7 @@ export function VideoPlayerModal({
             type="button"
             onClick={toggleMiniPlayer}
             className="p-2 rounded-lg bg-white/15 hover:bg-white/25 text-white transition-colors cursor-pointer"
-            title="Cửa sổ nhỏ luôn nổi (giữ nguyên phụ đề)"
+            title={t("player.miniPlayerTitle")}
           >
             <PictureInPicture2 className="w-4 h-4" />
           </button>
@@ -830,7 +824,7 @@ export function VideoPlayerModal({
             type="button"
             onClick={toggleFullscreen}
             className="p-2 rounded-lg bg-white/15 hover:bg-white/25 text-white transition-colors cursor-pointer"
-            title="Toàn màn hình (F11)"
+            title={t("player.fullscreenTitle")}
           >
             {isFullscreen ? (
               <Minimize className="w-4 h-4" />
@@ -846,7 +840,7 @@ export function VideoPlayerModal({
                 type="button"
                 onClick={() => win.minimize().catch(() => {})}
                 className="w-8 h-8 flex items-center justify-center text-neutral-300 hover:text-white hover:bg-white/15 rounded-lg transition-colors cursor-pointer"
-                title="Thu nhỏ"
+                title={t("titlebar.minimize")}
               >
                 <Minus className="w-4 h-4" />
               </button>
@@ -854,7 +848,7 @@ export function VideoPlayerModal({
                 type="button"
                 onClick={() => win.toggleMaximize().catch(() => {})}
                 className="w-8 h-8 flex items-center justify-center text-neutral-300 hover:text-white hover:bg-white/15 rounded-lg transition-colors cursor-pointer"
-                title={isMaximized ? "Khôi phục" : "Phóng to"}
+                title={isMaximized ? t("titlebar.restore") : t("titlebar.maximize")}
               >
                 {isMaximized ? (
                   <Copy className="w-3.5 h-3.5" />
@@ -866,7 +860,7 @@ export function VideoPlayerModal({
                 type="button"
                 onClick={() => win.close().catch(() => {})}
                 className="w-8 h-8 flex items-center justify-center text-neutral-300 hover:text-white hover:bg-[#E50914] rounded-lg transition-colors cursor-pointer"
-                title="Đóng"
+                title={t("titlebar.close")}
               >
                 <X className="w-4 h-4" />
               </button>
@@ -890,8 +884,8 @@ export function VideoPlayerModal({
             <div>
               <p className="text-[11px] font-bold uppercase tracking-wider text-[#f97316]">
                 {autoNextPlan.kind === "season"
-                  ? "Phần tiếp theo"
-                  : "Tập tiếp theo"}
+                  ? t("player.nextSeasonLabel")
+                  : t("player.nextEpLabel")}
               </p>
               <p className="text-sm font-bold text-white mt-0.5 line-clamp-1">
                 {autoNextPlan.label}
@@ -920,14 +914,14 @@ export function VideoPlayerModal({
               className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-gradient-to-r from-[#E50914] to-[#f97316] text-white text-xs font-bold cursor-pointer"
             >
               <Play className="w-3.5 h-3.5 fill-white" />
-              Phát ngay ({autoNextPlan.secondsLeft}s)
+              {t("player.playImmediate", { sec: autoNextPlan.secondsLeft })}
             </button>
             <button
               type="button"
               onClick={() => setAutoNextPlan(null)}
               className="px-3 py-2 rounded-xl glass-pill text-xs font-semibold text-neutral-200 cursor-pointer"
             >
-              Hủy
+              {t("common.cancel")}
             </button>
           </div>
         </div>
@@ -940,7 +934,7 @@ export function VideoPlayerModal({
           key={activeEpisode.link_embed}
           src={activeEpisode.link_embed}
           onLoad={sendSeekIfPending}
-          title={`${session.movie.name} - ${activeEpisode.name}`}
+          title={`${movieTitle} - ${episodeLabel(lang, activeEpisode.name)}`}
           className="w-full h-full border-0"
           allowFullScreen
           referrerPolicy="no-referrer"
@@ -954,13 +948,10 @@ export function VideoPlayerModal({
           <div className="flex items-start justify-between gap-2 mb-3">
             <div className="min-w-0">
               <h3 className="text-base font-bold text-white truncate">
-                {session.movie.name}
+                {movieTitle}
               </h3>
               <p className="text-xs text-neutral-400 mt-0.5">
-                {activeEpisode.name.toLowerCase().startsWith("tập") ||
-                activeEpisode.name.toLowerCase() === "full"
-                  ? activeEpisode.name
-                  : `Tập ${activeEpisode.name}`}{" "}
+                {episodeLabel(lang, activeEpisode.name)}{" "}
                 · {activeServer.server_name}
               </p>
             </div>
@@ -986,7 +977,7 @@ export function VideoPlayerModal({
                 options={seasons.map((s) => ({
                   value: s.slug,
                   label: s.season_number
-                    ? `Phần ${s.season_number}${s.year ? ` (${s.year})` : ""}`
+                    ? `${t("detail.season", { num: s.season_number })}${s.year ? ` (${s.year})` : ""}`
                     : s.name,
                 }))}
               />
@@ -1031,10 +1022,7 @@ export function VideoPlayerModal({
                     )
                   : 0;
               const epLabel =
-                ep.name.toLowerCase().startsWith("tập") ||
-                ep.name.toLowerCase() === "full"
-                  ? ep.name
-                  : `Tập ${ep.name}`;
+                episodeLabel(lang, ep.name);
 
               return (
                 <button

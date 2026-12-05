@@ -14,6 +14,13 @@ import type {
   WatchHistoryEntry,
 } from "./types/movie";
 import { formatTimestamp, tauriApi } from "./services/tauriApi";
+import {
+  I18nContext,
+  displayTitle,
+  episodeLabel,
+  translate,
+  type I18nKey,
+} from "./i18n";
 import { Sidebar } from "./components/Sidebar";
 import { TitleBar } from "./components/TitleBar";
 import { HeroBanner } from "./components/HeroBanner";
@@ -29,11 +36,25 @@ import { MyListPage } from "./pages/MyListPage";
 import { SettingsPage } from "./pages/SettingsPage";
 
 const EMPTY_USER_DATA: UserData = {
-  settings: { api_base_url: "https://vsmov.com/api", tmdb_api_key: "" },
+  settings: {
+    api_base_url: "https://vsmov.com/api",
+    tmdb_api_key: "",
+    language: "vi",
+  },
   history: [],
   favorites: [],
   ratings: {},
 };
+
+const KNOWN_HOME_SECTION_IDS = new Set([
+  "latest",
+  "series",
+  "single",
+  "subteam",
+  "anime",
+  "action",
+  "korea",
+]);
 
 export function App() {
   const [page, setPage] = useState<AppPage>({ name: "home" });
@@ -53,6 +74,21 @@ export function App() {
   const [playerThumbnails, setPlayerThumbnails] = useState<EpisodeMeta[]>([]);
   const [ratingTarget, setRatingTarget] = useState<RatingTarget | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const lang = userData.settings.language ?? "vi";
+  const i18nValue = useMemo(
+    () => ({
+      lang,
+      t: (key: I18nKey, vars?: Record<string, string | number>) =>
+        translate(lang, key, vars),
+    }),
+    [lang],
+  );
+  const t = i18nValue.t;
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+  }, [lang]);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -87,11 +123,7 @@ export function App() {
       })
       .catch((err) => {
         if (!cancelled) {
-          setHomeError(
-            typeof err === "string"
-              ? err
-              : "Không thể tải dữ liệu từ API. Hãy kiểm tra kết nối hoặc đổi Base API URL trong Cài đặt.",
-          );
+          setHomeError(typeof err === "string" ? err : "");
         }
       })
       .finally(() => {
@@ -136,13 +168,14 @@ export function App() {
   const continueSubtitles = useMemo(() => {
     const map: Record<string, string> = {};
     for (const h of userData.history) {
+      const ep = episodeLabel(lang, h.episode_name);
       map[h.slug] =
         h.position_secs > 5
-          ? `Tập ${h.episode_name} · ${formatTimestamp(h.position_secs)}`
-          : `Tập ${h.episode_name} · ${h.server_name}`;
+          ? `${ep} · ${formatTimestamp(h.position_secs)}`
+          : `${ep} · ${h.server_name}`;
     }
     return map;
-  }, [userData.history]);
+  }, [userData.history, lang]);
 
   const continueProgress = useMemo(() => {
     const map: Record<string, number> = {};
@@ -170,16 +203,17 @@ export function App() {
           added_at: Math.floor(Date.now() / 1000),
         });
         setUserData(next);
+        const title = displayTitle(lang, movie.name, movie.origin_name).primary;
         showToast(
           added
-            ? `Đã thêm "${movie.name}" vào Danh sách của tôi`
-            : `Đã xóa "${movie.name}" khỏi Danh sách của tôi`,
+            ? t("toast.addedFavorite", { name: title })
+            : t("toast.removedFavorite", { name: title }),
         );
       } catch {
-        showToast("Không thể cập nhật Danh sách của tôi");
+        showToast(t("toast.favoriteError"));
       }
     },
-    [showToast],
+    [showToast, lang, t],
   );
 
   const handleRecordHistory = useCallback((entry: WatchHistoryEntry) => {
@@ -238,14 +272,14 @@ export function App() {
         setUserData(next);
         showToast(
           rating !== null
-            ? `Đã chấm ${rating}/10 sao cho "${target.title}".`
-            : `Đã xóa đánh giá của "${target.title}".`,
+            ? t("toast.rated", { rating, title: target.title })
+            : t("toast.ratingCleared", { title: target.title }),
         );
       } catch (err) {
-        showToast(typeof err === "string" ? err : "Không thể lưu đánh giá.");
+        showToast(typeof err === "string" ? err : t("toast.ratingError"));
       }
     },
-    [showToast],
+    [showToast, t],
   );
 
   const handleToggleWatched = useCallback(
@@ -263,14 +297,14 @@ export function App() {
         const nowWatched = Boolean(next.ratings[payload.mediaKey]?.watched);
         showToast(
           nowWatched
-            ? `Đã đánh dấu "${payload.title}" là đã xem.`
-            : `Đã bỏ đánh dấu đã xem "${payload.title}".`,
+            ? t("toast.watchedOn", { title: payload.title })
+            : t("toast.watchedOff", { title: payload.title }),
         );
       } catch (err) {
-        showToast(typeof err === "string" ? err : "Không thể cập nhật trạng thái.");
+        showToast(typeof err === "string" ? err : t("toast.watchedError"));
       }
     },
-    [showToast],
+    [showToast, t],
   );
 
   const navigate = useCallback((nextPage: AppPage) => {
@@ -315,7 +349,7 @@ export function App() {
         const detail = await tauriApi.getMovieDetail(slug);
         if (detail.episodes.length === 0) {
           openDetail(slug);
-          showToast("Phim hiện chưa có tập phát.");
+          showToast(t("home.noEpisodesToast"));
           return;
         }
         const hist = historyBySlug[slug];
@@ -341,7 +375,7 @@ export function App() {
         openDetail(slug);
       }
     },
-    [historyBySlug, showToast, openDetail, fetchPlayerExtras],
+    [historyBySlug, showToast, openDetail, fetchPlayerExtras, t],
   );
 
   const handleStartPlayFromPage = useCallback(
@@ -390,6 +424,7 @@ export function App() {
   }, [sections]);
 
   return (
+    <I18nContext.Provider value={i18nValue}>
     <div className="min-h-screen app-ambient-bg text-neutral-100">
       <div className="ambient-backdrop" aria-hidden="true" />
 
@@ -418,10 +453,12 @@ export function App() {
             onToggleFavorite={handleToggleFavorite}
           />
 
-          {homeError && sections.length === 0 ? (
+          {homeError !== null && sections.length === 0 ? (
             <div className="max-w-lg mx-auto my-12 p-6 rounded-2xl glass-panel border-red-500/30 text-center space-y-4">
               <AlertCircle className="w-10 h-10 text-[#E50914] mx-auto" />
-              <p className="text-sm text-neutral-200">{homeError}</p>
+              <p className="text-sm text-neutral-200">
+                {homeError || t("home.loadErrorFallback")}
+              </p>
               <div className="flex items-center justify-center gap-3">
                 <button
                   type="button"
@@ -429,14 +466,14 @@ export function App() {
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-gradient-to-r from-[#E50914] to-[#f97316] text-white text-xs font-bold cursor-pointer"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
-                  Thử lại
+                  {t("home.retry")}
                 </button>
                 <button
                   type="button"
                   onClick={() => navigate({ name: "settings" })}
                   className="px-4 py-2 rounded-full glass-pill text-white text-xs font-semibold cursor-pointer"
                 >
-                  Cấu hình Base API
+                  {t("home.configureApi")}
                 </button>
               </div>
             </div>
@@ -445,7 +482,7 @@ export function App() {
               {/* Continue Watching Row */}
               {continueWatchingItems.length > 0 && (
                 <MovieRow
-                  title="Tiếp tục xem"
+                  title={t("home.continueWatching")}
                   items={continueWatchingItems}
                   favoriteSlugs={favoriteSlugs}
                   subtitlesBySlug={continueSubtitles}
@@ -489,16 +526,20 @@ export function App() {
               )}
 
               {/* API Curated Netflix Rows */}
-              {sections.map((section) => (
+              {sections.map((section) => {
+                const sectionTitle = KNOWN_HOME_SECTION_IDS.has(section.id)
+                  ? t(`home.section.${section.id}` as I18nKey)
+                  : section.title;
+                return (
                 <MovieRow
                   key={section.id}
-                  title={section.title}
+                  title={sectionTitle}
                   items={section.items}
                   favoriteSlugs={favoriteSlugs}
                   onSeeAll={() =>
                     navigate({
                       name: "browse",
-                      title: section.title,
+                      title: sectionTitle,
                       params: {
                         kind: section.source_kind as BrowseKind,
                         slug: section.source_slug,
@@ -511,7 +552,8 @@ export function App() {
                   onPlayQuick={handlePlayQuick}
                   onToggleFavorite={handleToggleFavorite}
                 />
-              ))}
+                );
+              })}
             </div>
           )}
         </main>
@@ -532,14 +574,14 @@ export function App() {
           onSelectGenre={(slug, name) =>
             navigate({
               name: "browse",
-              title: `Thể loại: ${name}`,
+              title: t("browse.title.genre", { name }),
               params: { kind: "genre", slug, page: 1, limit: 24 },
             })
           }
           onSelectCountry={(slug, name) =>
             navigate({
               name: "browse",
-              title: `Quốc gia: ${name}`,
+              title: t("browse.title.country", { name }),
               params: { kind: "country", slug, page: 1, limit: 24 },
             })
           }
@@ -628,6 +670,7 @@ export function App() {
         </div>
       )}
     </div>
+    </I18nContext.Provider>
   );
 }
 export default App;
