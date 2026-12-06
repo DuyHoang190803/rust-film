@@ -1,3 +1,4 @@
+import { getWorkspace, setWorkspace, useWorkspace } from "../services/workspace";
 import { displayTitle, episodeLabel, useI18n } from "../i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
@@ -8,6 +9,8 @@ import {
   ChevronRight,
   Copy,
   Film,
+  BookmarkPlus,
+  Pin,
   Layers,
   ListVideo,
   Maximize,
@@ -33,6 +36,7 @@ import type {
   MovieDetail,
   PlayerSession,
   SeasonItem,
+  SceneBookmark,
   WatchHistoryEntry,
 } from "../types/movie";
 
@@ -42,6 +46,7 @@ interface VideoPlayerModalProps {
   seasons: SeasonItem[];
   episodeThumbnails: EpisodeMeta[];
   onClose: () => void;
+  onSaveScene: (scene: SceneBookmark) => void;
   onSwitchMovie: (
     movie: MovieDetail,
     serverIndex: number,
@@ -69,12 +74,22 @@ type AutoNextPlan =
   | { kind: "episode"; label: string; nextIndex: number; secondsLeft: number }
   | { kind: "season"; label: string; nextMovie: MovieDetail; secondsLeft: number };
 
+const CONTROLS_HIDE_DELAY_MS = 3000;
+const DEFAULT_MEDIA = { volume: 1, muted: false, rate: 1 };
+const MINI_CORNERS = [
+  ["NorthWest", "top-0 left-0 cursor-nwse-resize"],
+  ["NorthEast", "top-0 right-0 cursor-nesw-resize"],
+  ["SouthWest", "bottom-0 left-0 cursor-nesw-resize"],
+  ["SouthEast", "bottom-0 right-0 cursor-nwse-resize"],
+] as const;
+
 export function VideoPlayerModal({
   session,
   savedHistory,
   seasons,
   episodeThumbnails,
   onClose,
+  onSaveScene,
   onSwitchMovie,
   onRecordHistory,
   onUpdateProgress,
@@ -84,13 +99,30 @@ export function VideoPlayerModal({
   const [episodeIndex, setEpisodeIndex] = useState(0);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(true);
+  const [pointerInside, setPointerInside] = useState(false);
+  const [pausedEmbed, setPausedEmbed] = useState<string | null>(null);
+  const [miniControlsIdle, setMiniControlsIdle] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isMiniPlayer, setIsMiniPlayer] = useState(false);
   const [isMaximized, setIsMaximized] = useState(false);
   const [resumeBanner, setResumeBanner] = useState<string | null>(null);
-  const [autoNextEnabled, setAutoNextEnabled] = useState(true);
+  const [autoNextEnabled, setAutoNextEnabled] = useWorkspace("player.autoNext", true);
+  const [pinned, setPinned] = useWorkspace("mini.pinned", true);
+  const [media, setMedia] = useWorkspace("player.media", DEFAULT_MEDIA);
+  const [stopAfterEpisode, setStopAfterEpisode] = useState(false);
+  const [showPlayerOptions, setShowPlayerOptions] = useState(false);
+  const [sceneDraft, setSceneDraft] = useState<{ time: number; note: string } | null>(null);
+  const drawerButton = useRef<HTMLButtonElement>(null);
+  const drawerClose = useRef<HTMLButtonElement>(null);
+  const escapeRef = useRef<() => void>(() => {});
+  const fullscreenRef = useRef<() => void>(() => {});
+  const transitionRef = useRef(false);
+  const stopRef = useRef(false);
+  stopRef.current = stopAfterEpisode || !autoNextEnabled;
   const [autoNextPlan, setAutoNextPlan] = useState<AutoNextPlan | null>(null);
   const [switchingSeason, setSwitchingSeason] = useState(false);
+  const [playbackError, setPlaybackError] = useState(false);
+  const [sourceAttempt, setSourceAttempt] = useState(0);
 
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const idleTimerRef = useRef<number | null>(null);
@@ -133,7 +165,7 @@ export function VideoPlayerModal({
       if (!barHoveredRef.current) {
         setControlsVisible(false);
       }
-    }, 3000);
+    }, CONTROLS_HIDE_DELAY_MS);
   }, [clearHideTimer, drawerOpen]);
 
   const handlePointerActivity = useCallback(() => {
@@ -148,10 +180,52 @@ export function VideoPlayerModal({
     setDrawerOpen(false);
     setControlsVisible(true);
     setAutoNextPlan(null);
+    setShowPlayerOptions(false);
+    setSceneDraft(null);
   }, [session]);
 
   const activeServer = session?.movie.episodes[serverIndex];
   const activeEpisode = activeServer?.server_data[episodeIndex];
+  const embedUrl = activeEpisode?.link_embed;
+  const miniPaused = isMiniPlayer && pausedEmbed === embedUrl;
+  const hideMiniControls = miniPaused && !pointerInside && miniControlsIdle;
+
+  useEffect(() => {
+    setPausedEmbed(null);
+    setPlaybackError(false);
+  }, [embedUrl]);
+
+  useEffect(() => {
+    setMiniControlsIdle(false);
+    if (!miniPaused || pointerInside) return;
+    const timer = window.setTimeout(() => setMiniControlsIdle(true), CONTROLS_HIDE_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [miniPaused, pointerInside]);
+
+  const syncEmbedControls = useCallback(() => {
+    iframeRef.current?.contentWindow?.postMessage(
+      { type: "VSMOV_MINI_CONTROLS", mini: isMiniPlayer, fullscreen: isFullscreen, hidden: hideMiniControls },
+      "*",
+    );
+  }, [hideMiniControls, isMiniPlayer, isFullscreen]);
+
+  const sendPlaybackCommand = useCallback((action: "pause" | "toggle" | "mute" | "back" | "forward") => {
+    iframeRef.current?.contentWindow?.postMessage({ type: "VSMOV_PLAYBACK_COMMAND", action }, "*");
+  }, []);
+
+  useEffect(() => {
+    if (!session) return;
+    const unlisten = listen("vsmov-player-deactivated", () => sendPlaybackCommand("pause"));
+    return () => { void unlisten.then((remove) => remove()).catch(console.error); };
+  }, [session, sendPlaybackCommand]);
+
+  const sendMediaSettings = useCallback(() => {
+    iframeRef.current?.contentWindow?.postMessage({type: "VSMOV_MEDIA_SETTINGS", prefs: getWorkspace("player.media", DEFAULT_MEDIA)}, "*");
+  }, []);
+
+  useEffect(() => {
+    syncEmbedControls();
+  }, [embedUrl, syncEmbedControls]);
 
   const thumbnailByNum = useMemo(() => {
     const map: Record<number, EpisodeMeta> = {};
@@ -195,7 +269,7 @@ export function VideoPlayerModal({
 
   const sendSeekIfPending = useCallback(() => {
     const target = pendingResumeRef.current;
-    if (target === null || target <= 5) return;
+    if (target === null || target < 0) return;
     const win = iframeRef.current?.contentWindow;
     if (!win) return;
     try {
@@ -245,10 +319,15 @@ export function VideoPlayerModal({
       topLevelEp?.duration_secs ??
       0;
 
-    const shouldResume =
-      savedPos > 5 && (savedDur <= 0 || savedPos < savedDur - 15);
+    const sceneTime = serverIndex === session.serverIndex && episodeIndex === session.episodeIndex
+      ? session.startAt
+      : undefined;
+    const shouldResume = sceneTime !== undefined ||
+      (savedPos > 5 && (savedDur <= 0 || savedPos < savedDur - 15));
+    setStopAfterEpisode(false);
 
-    pendingResumeRef.current = shouldResume ? savedPos : null;
+    pendingResumeRef.current = sceneTime ?? (shouldResume ? savedPos : null);
+    setSceneDraft(null);
     resumeStartedAtRef.current = Date.now();
     resumeBannerShownRef.current = false;
     endedTriggeredForEpRef.current = null;
@@ -308,7 +387,7 @@ export function VideoPlayerModal({
       tauriApi
         .getMovieDetail(nextSeasonItem.slug)
         .then((nextMovie) => {
-          if (nextMovie.episodes.length === 0) return;
+          if (stopRef.current || nextMovie.episodes.length === 0) return;
           const seasonTitle = nextSeasonItem.season_number
             ? t("detail.season", { num: nextSeasonItem.season_number })
             : displayTitle(lang, nextMovie.name, nextMovie.origin_name).primary;
@@ -325,7 +404,7 @@ export function VideoPlayerModal({
 
   // Countdown tick for Auto-Next Episode / Auto-Next Season
   useEffect(() => {
-    if (!autoNextPlan) return;
+    if (!autoNextPlan || stopAfterEpisode || !autoNextEnabled) return;
     if (autoNextPlan.secondsLeft <= 0) {
       if (autoNextPlan.kind === "episode") {
         setEpisodeIndex(autoNextPlan.nextIndex);
@@ -342,21 +421,25 @@ export function VideoPlayerModal({
       );
     }, 1000);
     return () => window.clearTimeout(timer);
-  }, [autoNextPlan, onSwitchMovie]);
+  }, [autoNextPlan, autoNextEnabled, stopAfterEpisode, onSwitchMovie]);
 
   const toggleMiniPlayerRef = useRef<() => void>(() => {});
 
   const toggleMiniPlayer = useCallback(async () => {
+    if (transitionRef.current) return;
+    transitionRef.current = true;
     const next = !isMiniPlayer;
     try {
-      if (next) {
+      const applied = await tauriApi.setMiniPlayerMode(next);
+      setIsMiniPlayer(applied);
+      if (applied) {
         setDrawerOpen(false);
         setIsFullscreen(false);
       }
-      const applied = await tauriApi.setMiniPlayerMode(next);
-      setIsMiniPlayer(applied);
     } catch {
-      // Ignore if window call fails
+      setControlsVisible(true);
+    } finally {
+      transitionRef.current = false;
     }
   }, [isMiniPlayer]);
 
@@ -368,7 +451,35 @@ export function VideoPlayerModal({
 
     const onMessage = (e: MessageEvent) => {
       const data = e.data;
-      if (!data || typeof data !== "object") return;
+      if (!data || typeof data !== "object" || e.source !== iframeRef.current?.contentWindow) return;
+
+      if (data.type === "VSMOV_ESCAPE") {
+        escapeRef.current();
+        return;
+      }
+      if (data.type === "VSMOV_TOGGLE_FULLSCREEN") {
+        fullscreenRef.current();
+        return;
+      }
+      if (data.type === "VSMOV_PREPARE_FULLSCREEN") {
+        tauriApi.prepareWindowMotion("fullscreen");
+        return;
+      }
+      if (data.type === "VSMOV_PLAYBACK_ERROR") {
+        setPlaybackError(true);
+        return;
+      }
+      if (data.type === "VSMOV_DRAG_MINI" && isMiniPlayer) {
+        void getCurrentWindow().startDragging().catch(console.error);
+        return;
+      }
+      if (data.type === "VSMOV_MEDIA_SETTINGS") {
+        const { volume, muted, rate } = data;
+        if (typeof volume !== "number" || !Number.isFinite(volume) || volume < 0 || volume > 1 || typeof muted !== "boolean" || typeof rate !== "number" || !Number.isFinite(rate) || rate < 0.25 || rate > 4) return;
+        const previous = getWorkspace("player.media", DEFAULT_MEDIA);
+        if (volume !== previous.volume || muted !== previous.muted || rate !== previous.rate) setWorkspace("player.media", {volume, muted, rate});
+        return;
+      }
 
       if (data.type === "VSMOV_TOGGLE_MINI_PLAYER") {
         toggleMiniPlayerRef.current();
@@ -377,6 +488,12 @@ export function VideoPlayerModal({
 
       if (data.type === "VSMOV_IFRAME_READY") {
         sendSeekIfPending();
+        sendMediaSettings();
+        return;
+      }
+
+      if (data.type === "VSMOV_PAUSE_STATE" && e.source === iframeRef.current?.contentWindow) {
+        setPausedEmbed(data.paused === true ? activeEpisode.link_embed : null);
         return;
       }
 
@@ -436,7 +553,7 @@ export function VideoPlayerModal({
         }
 
         if (
-          autoNextEnabled &&
+          autoNextEnabled && !stopAfterEpisode &&
           (ended || (duration > 60 && currentTime >= duration - 1.5))
         ) {
           triggerAutoNext();
@@ -451,6 +568,9 @@ export function VideoPlayerModal({
     activeServer,
     activeEpisode,
     autoNextEnabled,
+    stopAfterEpisode,
+    isMiniPlayer,
+    sendMediaSettings,
     sendSeekIfPending,
     onUpdateProgress,
     triggerAutoNext,
@@ -468,8 +588,15 @@ export function VideoPlayerModal({
     let cancelled = false;
     let unlisten: (() => void) | null = null;
 
-    listen("player-pointer-move", () => {
-      if (!cancelled) handlePointerActivity();
+    listen<boolean>("player-pointer-activity", ({ payload: inside }) => {
+      if (cancelled) return;
+      setPointerInside(inside);
+      if (inside) {
+        handlePointerActivity();
+      } else {
+        barHoveredRef.current = false;
+        scheduleHideBar();
+      }
     })
       .then((fn) => {
         if (cancelled) {
@@ -488,7 +615,7 @@ export function VideoPlayerModal({
       if (unlisten) unlisten();
       tauriApi.setPlayerPointerTracking(false).catch(() => {});
     };
-  }, [session, handlePointerActivity, clearHideTimer]);
+  }, [session, handlePointerActivity, clearHideTimer, scheduleHideBar]);
 
   useEffect(() => {
     if (!session) return;
@@ -501,19 +628,19 @@ export function VideoPlayerModal({
   }, [session, drawerOpen, clearHideTimer, scheduleHideBar]);
 
   const toggleFullscreen = useCallback(async () => {
+    if (transitionRef.current) return;
+    transitionRef.current = true;
     try {
-      if (isMiniPlayer) {
-        await tauriApi.setMiniPlayerMode(false);
-        setIsMiniPlayer(false);
-      }
-      const win = getCurrentWindow();
-      const next = !isFullscreen;
-      await win.setFullscreen(next);
-      setIsFullscreen(next);
-    } catch {
-      // Ignore if window handle is unavailable
+      const applied = await tauriApi.setPlayerFullscreen(!isFullscreen);
+      setIsFullscreen(applied);
+      if (applied) setIsMiniPlayer(false);
+    } catch (error) {
+      console.error(error);
+    } finally {
+      transitionRef.current = false;
     }
-  }, [isFullscreen, isMiniPlayer]);
+  }, [isFullscreen]);
+  fullscreenRef.current = toggleFullscreen;
 
   const handleClose = useCallback(async () => {
     flushLatestProgress();
@@ -529,7 +656,7 @@ export function VideoPlayerModal({
     }
     if (isFullscreen) {
       try {
-        await getCurrentWindow().setFullscreen(false);
+        await tauriApi.setPlayerFullscreen(false);
       } catch {
         // Ignore
       }
@@ -538,27 +665,46 @@ export function VideoPlayerModal({
     onClose();
   }, [flushLatestProgress, clearHideTimer, isMiniPlayer, isFullscreen, onClose]);
 
+  const closeDrawer = useCallback(() => {
+    setDrawerOpen(false);
+    window.requestAnimationFrame(() => drawerButton.current?.focus({preventScroll:true}));
+  }, []);
+
+  useEffect(() => {
+    if (drawerOpen) drawerClose.current?.focus();
+  }, [drawerOpen]);
+
+  escapeRef.current = () => {
+    if (sceneDraft) setSceneDraft(null);
+    else if (showPlayerOptions) setShowPlayerOptions(false);
+    else if (drawerOpen) closeDrawer();
+    else if (isMiniPlayer) void toggleMiniPlayer();
+    else if (isFullscreen) void toggleFullscreen();
+    else void handleClose();
+  };
+
   useEffect(() => {
     if (!session) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        if (isMiniPlayer) {
-          toggleMiniPlayer();
-        } else if (isFullscreen) {
-          toggleFullscreen();
-        } else if (drawerOpen) {
-          setDrawerOpen(false);
-        } else {
-          handleClose();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented && !event.repeat) {
+        event.preventDefault();
+        escapeRef.current();
+      } else if (event.key === "F11") {
+        event.preventDefault();
+        void toggleFullscreen();
+      } else if (!drawerOpen && !event.defaultPrevented && !event.ctrlKey && !event.altKey && !event.metaKey &&
+        !(event.target instanceof Element && event.target.closest("button, input, select, textarea, [contenteditable]"))) {
+        const key = event.key.toLowerCase();
+        const action = key === " " ? "toggle" : key === "m" ? "mute" : key === "arrowleft" ? "back" : key === "arrowright" ? "forward" : null;
+        if (action && !event.repeat) {
+          event.preventDefault();
+          sendPlaybackCommand(action);
         }
-      } else if (e.key === "F11") {
-        e.preventDefault();
-        toggleFullscreen();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [session, isMiniPlayer, isFullscreen, drawerOpen, toggleMiniPlayer, toggleFullscreen, handleClose]);
+  }, [session, drawerOpen, toggleFullscreen, sendPlaybackCommand]);
 
   if (!session || !activeServer || !activeEpisode) return null;
 
@@ -573,13 +719,24 @@ export function VideoPlayerModal({
 
   const switchServer = (nextSrvIdx: number) => {
     const nextSrv = session.movie.episodes[nextSrvIdx];
-    if (!nextSrv) return;
+    if (!nextSrv || nextSrvIdx === serverIndex) return;
     const matchedIdx = nextSrv.server_data.findIndex(
-      (ep) => ep.slug === activeEpisode.slug,
+      (ep) => ep.slug === activeEpisode.slug || ep.name.trim().toLowerCase() === activeEpisode.name.trim().toLowerCase(),
     );
+    if (matchedIdx < 0) return;
+    const progress = latestProgressRef.current;
+    if (progress && progress.currentTime > 0) {
+      const items = localProgressMapRef.current[session.movie.slug] ??= {};
+      items[nextSrv.server_data[matchedIdx].slug] = {
+        position_secs: progress.currentTime, duration_secs: progress.duration,
+        updated_at: Math.floor(Date.now() / 1000), server_name: nextSrv.server_name,
+      };
+    }
     setServerIndex(nextSrvIdx);
-    setEpisodeIndex(matchedIdx >= 0 ? matchedIdx : 0);
+    setEpisodeIndex(matchedIdx);
   };
+  const alternativeServer = session.movie.episodes.findIndex((server, index) => index !== serverIndex &&
+    server.server_data.some((episode) => episode.slug === activeEpisode.slug || episode.name.trim().toLowerCase() === activeEpisode.name.trim().toLowerCase()));
 
   const handleSwitchSeason = async (targetSlug: string) => {
     if (targetSlug === session.movie.slug || switchingSeason) return;
@@ -619,10 +776,16 @@ export function VideoPlayerModal({
       onMouseMove={handlePointerActivity}
       className="fixed inset-0 z-50 bg-black select-none"
     >
+      {isMiniPlayer && MINI_CORNERS.map(([direction, style]) => (
+        <div key={direction} aria-hidden="true" className={`absolute w-2 h-2 z-30 ${style}`} onPointerDown={(event) => {
+          if (event.button === 0) void getCurrentWindow().startResizeDragging(direction).catch(console.error);
+        }} />
+      ))}
       {/* Floating Frosted-Glass Cinematic Overlay Bar (compact in Mini-Player mode) */}
       {isMiniPlayer ? (
         <div
           data-tauri-drag-region
+          inert={hideMiniControls}
           onMouseEnter={() => {
             barHoveredRef.current = true;
             clearHideTimer();
@@ -633,12 +796,12 @@ export function VideoPlayerModal({
             scheduleHideBar();
           }}
           className={`fixed top-2 left-2 right-2 z-30 px-2.5 py-1.5 rounded-xl bg-[#141218]/85 backdrop-blur-md border border-white/15 shadow-lg flex items-center justify-between gap-2 transition-all duration-200 ${
-            controlsVisible
+            (miniPaused ? !hideMiniControls : controlsVisible)
               ? "opacity-100 translate-y-0 pointer-events-auto"
               : "opacity-0 -translate-y-2 pointer-events-none"
           }`}
         >
-          <div data-tauri-drag-region className="min-w-0 flex-1">
+          <div data-tauri-drag-region="deep" className="min-w-0 flex-1 self-stretch flex items-center cursor-grab active:cursor-grabbing">
             <p className="text-xs font-bold text-white truncate">
               {movieTitle} ·{" "}
               {episodeLabel(lang, activeEpisode.name)}
@@ -659,6 +822,10 @@ export function VideoPlayerModal({
                 <ChevronRight className="w-3.5 h-3.5" />
               </button>
             )}
+            <button type="button" className="p-2 rounded-lg glass-pill" title={lang === "vi" ? "Lưu cảnh và tùy chọn phát" : "Save scene and playback options"} onClick={() => setShowPlayerOptions((value) => !value)}><BookmarkPlus className="w-4 h-4" /></button>
+            <button type="button" className="p-2 rounded-lg glass-pill" aria-pressed={pinned} title={lang === "vi" ? "Luôn nổi" : "Always on top"} onClick={() => {
+              void getCurrentWindow().setAlwaysOnTop(!pinned).then(() => setPinned(!pinned)).catch(console.error);
+            }}><Pin className="w-4 h-4" /></button>
             <button
               type="button"
               onClick={() => getCurrentWindow().minimize().catch(() => {})}
@@ -670,6 +837,8 @@ export function VideoPlayerModal({
             </button>
             <button
               type="button"
+              onPointerEnter={() => tauriApi.prepareWindowMotion("mini")}
+              onPointerDown={() => tauriApi.prepareWindowMotion("mini")}
               onClick={toggleMiniPlayer}
               className="p-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white cursor-pointer"
               title={t("player.expandMini")}
@@ -711,6 +880,7 @@ export function VideoPlayerModal({
           <button
             type="button"
             onClick={handleClose}
+            title={t("common.back") + " (Esc)"}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-sm font-medium transition-colors cursor-pointer shrink-0"
           >
             <ArrowLeft className="w-4 h-4" />
@@ -735,7 +905,7 @@ export function VideoPlayerModal({
           {/* Auto-Next Toggle */}
           <button
             type="button"
-            onClick={() => setAutoNextEnabled((v) => !v)}
+            onClick={() => { setAutoNextEnabled((v) => !v); setAutoNextPlan(null); }}
             className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer border ${
               autoNextEnabled
                 ? "bg-[#E50914]/20 border-[#E50914]/45 text-white"
@@ -798,7 +968,9 @@ export function VideoPlayerModal({
           {/* Episode Drawer Toggle */}
           <button
             type="button"
-            onClick={() => setDrawerOpen((v) => !v)}
+            ref={drawerButton}
+            aria-expanded={drawerOpen}
+            onClick={() => drawerOpen ? closeDrawer() : setDrawerOpen(true)}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
               drawerOpen
                 ? "bg-[#E50914] text-white"
@@ -810,8 +982,11 @@ export function VideoPlayerModal({
           </button>
 
           {/* Mini-Player (PiP with real subtitles) Toggle */}
+          <button type="button" className="p-2 rounded-lg glass-pill" title={lang === "vi" ? "Lưu cảnh và tùy chọn phát" : "Save scene and playback options"} onClick={() => setShowPlayerOptions((value) => !value)}><BookmarkPlus className="w-4 h-4" /></button>
           <button
             type="button"
+            onPointerEnter={() => tauriApi.prepareWindowMotion("mini")}
+            onPointerDown={() => tauriApi.prepareWindowMotion("mini")}
             onClick={toggleMiniPlayer}
             className="p-2 rounded-lg bg-white/15 hover:bg-white/25 text-white transition-colors cursor-pointer"
             title={t("player.miniPlayerTitle")}
@@ -822,6 +997,8 @@ export function VideoPlayerModal({
           {/* Fullscreen Toggle */}
           <button
             type="button"
+            onPointerEnter={() => tauriApi.prepareWindowMotion("fullscreen")}
+            onPointerDown={() => tauriApi.prepareWindowMotion("fullscreen")}
             onClick={toggleFullscreen}
             className="p-2 rounded-lg bg-white/15 hover:bg-white/25 text-white transition-colors cursor-pointer"
             title={t("player.fullscreenTitle")}
@@ -846,7 +1023,9 @@ export function VideoPlayerModal({
               </button>
               <button
                 type="button"
-                onClick={() => win.toggleMaximize().catch(() => {})}
+                onPointerEnter={() => tauriApi.prepareWindowMotion("maximize")}
+                onPointerDown={() => tauriApi.prepareWindowMotion("maximize")}
+                onClick={() => void tauriApi.toggleAnimatedMaximize().catch(console.error)}
                 className="w-8 h-8 flex items-center justify-center text-neutral-300 hover:text-white hover:bg-white/15 rounded-lg transition-colors cursor-pointer"
                 title={isMaximized ? t("titlebar.restore") : t("titlebar.maximize")}
               >
@@ -870,15 +1049,51 @@ export function VideoPlayerModal({
         </div>
       )}
 
+      {showPlayerOptions && !hideMiniControls && (
+        <div className="fixed top-14 right-3 z-40 glass-panel rounded-xl p-3 flex flex-col gap-2 text-sm min-w-48">
+          <button type="button" aria-pressed={autoNextEnabled} onClick={() => { setAutoNextEnabled(!autoNextEnabled); setAutoNextPlan(null); }}>
+            {t("player.autoNext")}: {autoNextEnabled ? "✓" : "○"}
+          </button>
+          <label className="flex items-center justify-between gap-2">
+            {lang === "vi" ? "Tốc độ" : "Speed"}
+            <select className="rounded bg-neutral-900 px-2 py-1" value={media.rate} onChange={(event) => {
+              setMedia({ ...media, rate: Number(event.target.value) });
+              sendMediaSettings();
+            }}>
+              {[0.5, 0.75, 1, 1.25, 1.5, 2].map((rate) => <option key={rate} value={rate}>{rate}×</option>)}
+            </select>
+          </label>
+          <button type="button" aria-pressed={stopAfterEpisode} onClick={() => {
+            setStopAfterEpisode(!stopAfterEpisode); setAutoNextPlan(null); setShowPlayerOptions(false);
+          }}>{stopAfterEpisode ? "✓ " : ""}{lang === "vi" ? "Dừng sau tập này" : "Stop after this episode"}</button>
+          <button type="button" onClick={() => {
+            setSceneDraft({time: latestProgressRef.current?.currentTime ?? 0, note:""}); setShowPlayerOptions(false);
+          }}>{lang === "vi" ? "Lưu cảnh hiện tại" : "Save current scene"}</button>
+        </div>
+      )}
+      {sceneDraft && !hideMiniControls && (
+        <form className="fixed top-14 right-3 z-40 glass-panel rounded-xl p-3 space-y-2 text-sm" onSubmit={(event) => {
+          event.preventDefault();
+          onSaveScene({id:crypto.randomUUID(), movieSlug:session.movie.slug, episodeSlug:activeEpisode.slug,
+            episodeName:activeEpisode.name, serverName:activeServer.server_name, time:sceneDraft.time, note:sceneDraft.note.trim()});
+          setSceneDraft(null);
+        }}>
+          <p>{formatTimestamp(sceneDraft.time)}</p>
+          <input autoFocus maxLength={160} className="rounded bg-white/10 p-2" value={sceneDraft.note}
+            placeholder={lang === "vi" ? "Ghi chú (tùy chọn)" : "Optional note"}
+            onChange={(event) => setSceneDraft({...sceneDraft,note:event.target.value})} />
+          <div className="flex justify-end gap-3"><button type="button" onClick={() => setSceneDraft(null)}>{t("common.cancel")}</button><button type="submit">{lang === "vi" ? "Lưu cảnh" : "Save scene"}</button></div>
+        </form>
+      )}
       {/* Subtle Resume Timestamp Toast */}
-      {resumeBanner && (
+      {resumeBanner && !hideMiniControls && (
         <div className="fixed top-20 left-1/2 -translate-x-1/2 z-30 px-4 py-1.5 rounded-full glass-panel text-xs font-semibold text-white pointer-events-none">
           {resumeBanner}
         </div>
       )}
 
       {/* Auto-Next Countdown Card */}
-      {autoNextPlan && (
+      {autoNextPlan && !hideMiniControls && (
         <div className="fixed bottom-16 right-6 z-40 w-80 rounded-2xl glass-panel p-4 space-y-3 border border-white/20">
           <div className="flex items-start justify-between gap-2">
             <div>
@@ -928,17 +1143,34 @@ export function VideoPlayerModal({
       )}
 
       {/* Full-bleed Embedded Video Iframe */}
+      {playbackError && <div role="status" className="absolute bottom-14 z-40 left-1/2 -translate-x-1/2 w-max max-w-[90%] glass-panel rounded-xl p-3 text-sm">
+        <p className="mb-2">{lang === "vi" ? "Nguồn phát gặp lỗi" : "Playback source failed"}</p>
+        <div className="flex gap-2 flex-wrap">
+          <button type="button" className="glass-pill rounded-lg px-3 py-2" onClick={() => {
+            pendingResumeRef.current = latestProgressRef.current?.currentTime ?? pendingResumeRef.current;
+            resumeStartedAtRef.current = Date.now();
+            setPlaybackError(false);
+            setSourceAttempt((attempt) => attempt + 1);
+          }}>{t("common.retry")}</button>
+          {alternativeServer >= 0 && <button type="button" className="glass-pill rounded-lg px-3 py-2" onClick={() => switchServer(alternativeServer)}>
+            {lang === "vi" ? "Thử nguồn khác" : "Try another source"}
+          </button>}
+        </div>
+      </div>}
       <div className="w-full h-full bg-black relative">
         <iframe
           ref={iframeRef}
-          key={activeEpisode.link_embed}
+          key={`${activeEpisode.link_embed}:${sourceAttempt}`}
           src={activeEpisode.link_embed}
-          onLoad={sendSeekIfPending}
+          onLoad={() => {
+            sendSeekIfPending();
+            syncEmbedControls();
+            sendMediaSettings();
+          }}
           title={`${movieTitle} - ${episodeLabel(lang, activeEpisode.name)}`}
           className="w-full h-full border-0"
-          allowFullScreen
           referrerPolicy="no-referrer"
-          allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
+          allow="autoplay; encrypted-media; picture-in-picture"
         />
       </div>
 
@@ -957,7 +1189,8 @@ export function VideoPlayerModal({
             </div>
             <button
               type="button"
-              onClick={() => setDrawerOpen(false)}
+              ref={drawerClose}
+              onClick={closeDrawer}
               className="p-1.5 rounded-full hover:bg-white/10 text-neutral-300 cursor-pointer shrink-0"
             >
               <X className="w-4 h-4" />

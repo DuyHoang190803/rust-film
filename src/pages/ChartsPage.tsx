@@ -1,9 +1,11 @@
+import { CatalogImage } from "../components/CatalogImage";
+import { FeedTail } from "../components/FeedTail";
+import { useInfiniteFeed } from "../services/useInfiniteFeed";
+import { useWorkspace } from "../services/workspace";
 import { displayTitle, useI18n } from "../i18n";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
   ExternalLink,
   Eye,
   Film,
@@ -25,7 +27,6 @@ import type {
   MovieSummary,
   TmdbChartId,
   TmdbChartItem,
-  TmdbChartPage,
   TmdbGenre,
   TmdbTestResult,
   UserData,
@@ -123,23 +124,18 @@ export function ChartsPage({
   );
 
   // Chart & Filter state
-  const [activeChart, setActiveChart] = useState<TmdbChartId>("top_movies");
-  const [pageNum, setPageNum] = useState(1);
-  const [searchInput, setSearchInput] = useState("");
-  const [submittedQuery, setSubmittedQuery] = useState("");
-  const [genreId, setGenreId] = useState<string>("");
-  const [year, setYear] = useState<string>("");
-  const [minRating, setMinRating] = useState<string>("");
-  const [sortBy, setSortBy] = useState<string>("rank");
-  const [personalFilter, setPersonalFilter] = useState<string>("all");
-  const [filtersOpen, setFiltersOpen] = useState(true);
-  const [viewMode, setViewMode] = useState<"list" | "grid">("list");
+  const [activeChart, setActiveChart] = useWorkspace<TmdbChartId>("charts.activeChart", "top_movies");
+  const [searchInput, setSearchInput] = useWorkspace("charts.searchInput", "");
+  const [submittedQuery, setSubmittedQuery] = useWorkspace("charts.submittedQuery", "");
+  const [genreId, setGenreId] = useWorkspace<string>("charts.genreId", "");
+  const [year, setYear] = useWorkspace<string>("charts.year", "");
+  const [minRating, setMinRating] = useWorkspace<string>("charts.minRating", "");
+  const [sortBy, setSortBy] = useWorkspace<string>("charts.sortBy", "rank");
+  const [personalFilter, setPersonalFilter] = useWorkspace<string>("charts.personalFilter", "all");
+  const [filtersOpen, setFiltersOpen] = useWorkspace("charts.filtersOpen", true);
+  const [viewMode, setViewMode] = useWorkspace<"list" | "grid">("charts.viewMode", "list");
 
   const [genres, setGenres] = useState<TmdbGenre[]>([]);
-  const [chartData, setChartData] = useState<TmdbChartPage | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
   // VSMOV resolver state
   const [resolvingId, setResolvingId] = useState<number | null>(null);
   const [pickerState, setPickerState] = useState<{
@@ -170,51 +166,20 @@ export function ChartsPage({
     return () => { cancelled = true; };
   }, [hasTmdbKey, currentDef.mediaKind, lang]);
 
-  const fetchChart = useCallback(async () => {
-    if (!hasTmdbKey) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const apiSort =
-        sortBy === "my_rating_desc" || sortBy === "rank" ? undefined : sortBy;
-      const res = await tauriApi.getTmdbChart({
-        chart: activeChart,
-        page: pageNum,
-        genre_id: genreId ? Number(genreId) : null,
-        year: year ? Number(year) : null,
-        min_rating: minRating ? Number(minRating) : null,
-        sort_by: apiSort ?? null,
-        query: submittedQuery.trim() || null,
-      });
-      setChartData(res);
-    } catch (err) {
-      setError(
-        typeof err === "string"
-          ? err
-          : "",
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [
-    hasTmdbKey,
-    activeChart,
-    pageNum,
-    genreId,
-    year,
-    minRating,
-    sortBy,
-    submittedQuery,
-    lang,
-  ]);
-
-  useEffect(() => {
-    fetchChart();
-  }, [fetchChart]);
+  const key = ["chart", activeChart, genreId, year, minRating, sortBy, submittedQuery, lang, userData.settings.tmdb_api_key.length].join(":");
+  const feed = useInfiniteFeed(key, async (page) => {
+    const apiSort = sortBy === "my_rating_desc" || sortBy === "rank" ? null : sortBy;
+    const result = await tauriApi.getTmdbChart({chart:activeChart,page,genre_id:genreId ? Number(genreId) : null,
+      year:year ? Number(year) : null,min_rating:minRating ? Number(minRating) : null,sort_by:apiSort,query:submittedQuery.trim() || null});
+    return {items:result.items,totalPages:result.total_pages,totalItems:result.total_results};
+  }, (item) => item.media_type + ":" + item.tmdb_id, hasTmdbKey);
+  const chartData = feed.state;
+  const loading = !chartData || (chartData.loading && chartData.page === 0);
+  const error = chartData?.error ?? null;
+  const fetchChart = feed.loadNext;
 
   const switchChart = (nextChart: TmdbChartId) => {
     setActiveChart(nextChart);
-    setPageNum(1);
     setGenreId("");
   };
 
@@ -226,7 +191,6 @@ export function ChartsPage({
     setMinRating("");
     setSortBy("rank");
     setPersonalFilter("all");
-    setPageNum(1);
   };
 
   const getUserEntry = useCallback(
@@ -476,7 +440,7 @@ export function ChartsPage({
   }
 
   return (
-    <div className="pt-20 pb-16 px-5 lg:px-8 max-w-[1440px] mx-auto space-y-6">
+    <div className="pt-20 pb-16 px-5 lg:px-8 max-w-[1440px] mx-auto space-y-6" data-startup-loading={loading}>
       {/* Header matching IMDb Charts screenshot */}
       <div className="space-y-4">
         <div className="flex flex-wrap items-end justify-between gap-4">
@@ -533,7 +497,6 @@ export function ChartsPage({
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                setPageNum(1);
                 setSubmittedQuery(searchInput);
               }}
               className="relative flex-1 min-w-[220px] max-w-sm"
@@ -552,7 +515,6 @@ export function ChartsPage({
                   onClick={() => {
                     setSearchInput("");
                     setSubmittedQuery("");
-                    setPageNum(1);
                   }}
                   aria-label={t("charts.clearSearch")}
                   className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-white cursor-pointer"
@@ -577,7 +539,7 @@ export function ChartsPage({
 
             <span className="text-xs text-neutral-400">
               {chartData
-                ? t("charts.resultsCount", { count: chartData.total_results.toLocaleString(lang) })
+                ? t("charts.resultsCount", { count: chartData.totalItems.toLocaleString(lang) })
                 : ""}
             </span>
           </div>
@@ -587,7 +549,6 @@ export function ChartsPage({
               value={sortBy}
               onChange={(val) => {
                 setSortBy(val);
-                setPageNum(1);
               }}
               options={SORTS.map((value) => ({ value, label: t(`charts.sort.${value}`) }))}
               className="w-48"
@@ -629,7 +590,6 @@ export function ChartsPage({
               value={genreId}
               onChange={(val) => {
                 setGenreId(val);
-                setPageNum(1);
               }}
               options={genreOptions}
               disabled={currentDef.mediaKind === "all" && !submittedQuery}
@@ -639,7 +599,6 @@ export function ChartsPage({
               value={year}
               onChange={(val) => {
                 setYear(val);
-                setPageNum(1);
               }}
               options={[{ value: "", label: t("browse.allYears") }, ...YEAR_OPTIONS]}
               placeholder={t("charts.yearPlaceholder")}
@@ -648,7 +607,6 @@ export function ChartsPage({
               value={minRating}
               onChange={(val) => {
                 setMinRating(val);
-                setPageNum(1);
               }}
               options={[
                 { value: "", label: t("charts.minRating.all") },
@@ -679,7 +637,7 @@ export function ChartsPage({
                 />
               ))}
             </div>
-          ) : error !== null ? (
+          ) : error !== null && !chartData?.page ? (
             <div className="rounded-2xl bg-[#16141a]/90 border border-red-500/30 p-6 text-center space-y-3">
               <p className="text-sm text-red-300">{error || t("charts.errorLoad")}</p>
               <button
@@ -720,13 +678,14 @@ export function ChartsPage({
                 return (
                   <div
                     key={`${item.media_type}-${item.tmdb_id}`}
+                    data-focus-key={`chart:${item.media_type}:${item.tmdb_id}`} tabIndex={-1}
                     className="group flex flex-col sm:flex-row sm:items-center gap-4 p-3.5 rounded-2xl bg-[#16141a]/90 hover:bg-[#1e1b24] border border-white/[0.08] hover:border-white/[0.16] transition-colors"
                   >
                     {/* Poster + Quick Watched Corner */}
                     <div className="flex items-start gap-3.5 flex-1 min-w-0">
                       <div className="relative w-16 sm:w-[72px] aspect-[2/3] rounded-xl overflow-hidden bg-[#0e0d11] border border-white/10 shrink-0">
                         {pickPosterUrl(item.poster_url, null) ? (
-                          <img
+                          <CatalogImage
                             src={item.poster_url!}
                             alt={item.title}
                             loading="lazy"
@@ -900,11 +859,12 @@ export function ChartsPage({
                 return (
                   <div
                     key={`${item.media_type}-${item.tmdb_id}`}
+                    data-focus-key={`chart:${item.media_type}:${item.tmdb_id}`} tabIndex={-1}
                     className="rounded-2xl bg-[#16141a]/90 border border-white/[0.08] overflow-hidden flex flex-col"
                   >
                     <div className="relative aspect-[2/3] bg-[#0e0d11] overflow-hidden">
                       {item.poster_url ? (
-                        <img
+                        <CatalogImage
                           src={item.poster_url}
                           alt={item.title}
                           loading="lazy"
@@ -1015,40 +975,7 @@ export function ChartsPage({
             </div>
           )}
 
-          {/* Pagination */}
-          {chartData && chartData.total_pages > 1 && (
-            <div className="flex items-center justify-center gap-3 pt-4">
-              <button
-                type="button"
-                disabled={pageNum <= 1 || loading}
-                onClick={() => {
-                  setPageNum((p) => Math.max(1, p - 1));
-                  window.scrollTo({ top: 0, behavior: "smooth" });
-                }}
-                className="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-semibold text-white cursor-pointer disabled:opacity-40 disabled:pointer-events-none"
-              >
-                <ChevronLeft className="w-4 h-4" />
-                {t("common.prevPage")}
-              </button>
-
-              <span className="text-xs font-semibold text-neutral-300 px-3">
-                {t("common.pageOf", { page: pageNum, total: chartData.total_pages })}
-              </span>
-
-              <button
-                type="button"
-                disabled={pageNum >= chartData.total_pages || loading}
-                onClick={() => {
-                  setPageNum((p) => p + 1);
-                  window.scrollTo({ top: 0, behavior: "smooth" });
-                }}
-                className="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-semibold text-white cursor-pointer disabled:opacity-40 disabled:pointer-events-none"
-              >
-                {t("common.nextPage")}
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            </div>
-          )}
+          {Boolean(chartData?.page) && <FeedTail hasMore={feed.hasMore} loading={Boolean(chartData?.loading)} error={error} sentinel={feed.sentinel} retry={() => void feed.loadNext()} layout={viewMode === "grid" ? "chart" : "rows"} />}
         </div>
 
         {/* Right Column: Chart Insights + Popular Charts (matching IMDb screenshot) */}
@@ -1209,7 +1136,7 @@ export function ChartsPage({
                   >
                     <div className="w-11 aspect-[2/3] rounded-lg overflow-hidden bg-black/40 shrink-0">
                       {thumb ? (
-                        <img
+                        <CatalogImage
                           src={thumb}
                           alt={primary}
                           className="w-full h-full object-cover"

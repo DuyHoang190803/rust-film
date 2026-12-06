@@ -1,3 +1,4 @@
+import { CatalogImage } from "./CatalogImage";
 import { memo, useState } from "react";
 import { Check, Film, Play, Plus, Star, X } from "lucide-react";
 import type { MovieSummary } from "../types/movie";
@@ -9,6 +10,7 @@ interface MovieCardProps {
   isFavorite: boolean;
   subtitleBadge?: string;
   progressPercent?: number;
+  wide?: boolean;
   onOpenDetail: (slug: string) => void;
   onPlayQuick?: (slug: string) => void;
   onToggleFavorite?: (movie: MovieSummary) => void;
@@ -20,6 +22,7 @@ export const MovieCard = memo(function MovieCard({
   isFavorite,
   subtitleBadge,
   progressPercent,
+  wide = false,
   onOpenDetail,
   onPlayQuick,
   onToggleFavorite,
@@ -28,21 +31,34 @@ export const MovieCard = memo(function MovieCard({
   const { lang, t } = useI18n();
   const [imgError, setImgError] = useState(false);
   const [loaded, setLoaded] = useState(false);
-  const imgUrl = pickPosterUrl(movie.poster_url, movie.thumb_url);
+  const imgUrl = wide ? pickPosterUrl(movie.thumb_url, movie.poster_url) : pickPosterUrl(movie.poster_url, movie.thumb_url);
   const titles = displayTitle(lang, movie.name, movie.origin_name);
 
   return (
     <div
-      onClick={() => onOpenDetail(movie.slug)}
-      className="group relative flex-shrink-0 rounded-xl overflow-hidden bg-[#17141a] border border-white/[0.08] hover:border-white/25 cursor-pointer transition-transform duration-200 ease-out hover:scale-[1.04] hover:z-20 shadow-[0_10px_28px_rgba(0,0,0,0.45)] will-change-transform"
+      data-focus-key={"movie:" + movie.slug}
+      tabIndex={0}
+      role="group"
+      aria-label={titles.primary}
+      onKeyDown={(event) => {
+        if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
+          event.preventDefault();
+          onOpenDetail(movie.slug);
+        }
+      }}
+      onClick={(event) => {
+        event.currentTarget.focus({ preventScroll: true });
+        onOpenDetail(movie.slug);
+      }}
+      className="group relative flex-shrink-0 rounded-xl overflow-hidden bg-[#17141a] border border-white/[0.08] hover:border-white/25 cursor-pointer transition-colors duration-150"
     >
-      <div className="relative aspect-[2/3] w-full bg-[#1f1f1f] overflow-hidden">
+      <div className={`relative w-full bg-[#1f1f1f] overflow-hidden ${wide ? "aspect-video" : "aspect-[2/3]"}`}>
         {!loaded && imgUrl && !imgError && (
           <div className="absolute inset-0 skeleton-shimmer" />
         )}
 
         {imgUrl && !imgError ? (
-          <img
+          <CatalogImage
             src={imgUrl}
             alt={movie.name}
             loading="lazy"
@@ -88,7 +104,7 @@ export const MovieCard = memo(function MovieCard({
               e.stopPropagation();
               onRemoveHistory(movie.slug);
             }}
-            className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 w-6 h-6 rounded-full bg-black/80 hover:bg-[#E50914] text-white flex items-center justify-center transition-opacity duration-150 cursor-pointer z-10"
+            className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 w-6 h-6 rounded-full bg-black/80 hover:bg-[#E50914] text-white flex items-center justify-center transition-opacity duration-150 cursor-pointer z-10"
             title={t("card.removeHistory")}
           >
             <X className="w-3.5 h-3.5" />
@@ -96,7 +112,7 @@ export const MovieCard = memo(function MovieCard({
         )}
 
         {/* Continue watching badge & progress bar */}
-        {subtitleBadge && (
+        {!wide && subtitleBadge && (
           <div className="absolute bottom-0 left-0 right-0 px-2.5 pt-2 pb-2 bg-gradient-to-t from-black via-black/85 to-transparent">
             <span className="block text-[11px] font-semibold text-[#E50914] truncate">
               {subtitleBadge}
@@ -114,7 +130,7 @@ export const MovieCard = memo(function MovieCard({
         )}
 
         {/* Hover overlay actions */}
-        <div className="absolute inset-0 bg-gradient-to-t from-black/95 via-black/35 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-200 flex flex-col justify-end p-3">
+        <div className="absolute inset-0 bg-gradient-to-t from-black/95 via-black/35 to-transparent opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-200 flex flex-col justify-end p-3">
           <div className="flex items-center gap-2 mb-2">
             {onPlayQuick && (
               <button
@@ -149,16 +165,20 @@ export const MovieCard = memo(function MovieCard({
             )}
           </div>
 
-          <h3 className="text-xs sm:text-sm font-bold text-white line-clamp-2 leading-snug">
+          {!wide && <h3 className="text-xs sm:text-sm font-bold text-white line-clamp-2 leading-snug">
             {titles.primary}
-          </h3>
-          {titles.secondary && (
+          </h3>}
+          {!wide && titles.secondary && (
             <p className="text-[11px] text-neutral-300 line-clamp-1 mt-0.5">
               {titles.secondary}
             </p>
           )}
         </div>
       </div>
+      {wide && <div className="px-3 py-2 min-h-14">
+        <h3 className="text-sm font-semibold truncate">{titles.primary}</h3>
+        <p className="text-xs text-neutral-400 truncate">{subtitleBadge || [titles.secondary, movie.year].filter(Boolean).join(" · ")}</p>
+      </div>}
     </div>
   );
 });

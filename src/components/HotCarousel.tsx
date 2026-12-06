@@ -1,3 +1,4 @@
+import { CatalogImage } from "./CatalogImage";
 import { memo, useRef, useState } from "react";
 import {
   Check,
@@ -89,7 +90,7 @@ export const HotCarousel = memo(function HotCarousel({
               >
                 <div className="relative aspect-video w-full overflow-hidden bg-[#1b1820]">
                   {backdrop && !broken ? (
-                    <img
+                    <CatalogImage
                       src={backdrop}
                       alt={movie.name}
                       loading="lazy"

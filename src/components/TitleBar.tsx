@@ -1,3 +1,4 @@
+import { useWorkspace } from "../services/workspace";
 import { useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
@@ -7,13 +8,17 @@ import {
   Square,
   X,
 } from "lucide-react";
-import type { AppPage } from "../types/movie";
+import type { AppPage, MovieSummary } from "../types/movie";
 import { useI18n } from "../i18n";
+import { tauriApi } from "../services/tauriApi";
 
 interface TitleBarProps {
   currentPage: AppPage;
   scrolled: boolean;
   hidden?: boolean;
+  recentSearches: string[];
+  continueWatching: MovieSummary[];
+  onPlayRecent: (slug: string) => void;
   onSearchSubmit: (keyword: string) => void;
 }
 
@@ -21,10 +26,11 @@ export function TitleBar({
   currentPage,
   scrolled,
   hidden = false,
-  onSearchSubmit,
+  onSearchSubmit, recentSearches, continueWatching, onPlayRecent,
 }: TitleBarProps) {
-  const { t } = useI18n();
-  const [searchText, setSearchText] = useState("");
+  const { lang, t } = useI18n();
+  const [searchText, setSearchText] = useWorkspace("search.draft", "");
+  const [searchOpen, setSearchOpen] = useState(false);
   const [isMaximized, setIsMaximized] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const debounceRef = useRef<number | null>(null);
@@ -90,6 +96,9 @@ export function TitleBar({
     >
       {/* Frosted Glass Search Pill */}
       <form
+        onFocus={() => setSearchOpen(true)}
+        onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setSearchOpen(false); }}
+        onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); setSearchOpen(false); inputRef.current?.blur(); } }}
         onSubmit={handleFormSubmit}
         className="relative flex items-center w-64 sm:w-80 md:w-96"
       >
@@ -116,6 +125,14 @@ export function TitleBar({
             </button>
           )}
         </div>
+        {searchOpen && (recentSearches.length > 0 || continueWatching.length > 0) && (
+          <div className="absolute top-full mt-2 inset-x-0 glass-panel rounded-xl p-2 shadow-xl">
+            {recentSearches.length > 0 && <p className="px-2 py-1 text-xs text-neutral-400">{lang === "vi" ? "Tìm kiếm gần đây" : "Recent searches"}</p>}
+            {recentSearches.map((keyword) => <button type="button" key={keyword} className="block w-full px-2 py-1.5 rounded text-left text-sm hover:bg-white/10" onClick={() => { setSearchText(keyword); onSearchSubmit(keyword); setSearchOpen(false); }}>{keyword}</button>)}
+            {continueWatching.length > 0 && <p className="px-2 py-1 mt-1 text-xs text-neutral-400">{t("home.continueWatching")}</p>}
+            {continueWatching.map((movie) => <button type="button" key={movie.slug} className="block w-full px-2 py-1.5 rounded text-left text-sm hover:bg-white/10" onClick={() => { onPlayRecent(movie.slug); setSearchOpen(false); }}>{lang === "en" ? movie.origin_name || movie.name : movie.name}</button>)}
+          </div>
+        )}
       </form>
 
       {/* Drag spacer */}
@@ -133,7 +150,9 @@ export function TitleBar({
         </button>
         <button
           type="button"
-          onClick={() => win.toggleMaximize().catch(() => {})}
+          onPointerEnter={() => tauriApi.prepareWindowMotion("maximize")}
+          onPointerDown={() => tauriApi.prepareWindowMotion("maximize")}
+          onClick={() => void tauriApi.toggleAnimatedMaximize().catch(console.error)}
           className="w-8 h-8 flex items-center justify-center text-neutral-300 hover:text-white hover:bg-white/10 rounded-lg transition-colors cursor-pointer"
           title={isMaximized ? t("titlebar.restore") : t("titlebar.maximize")}
         >

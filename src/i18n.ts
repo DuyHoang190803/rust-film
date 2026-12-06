@@ -41,6 +41,7 @@ const vi = {
   "home.section.anime": "Hoạt Hình & Anime",
   "home.section.action": "Hành Động Gay Cấn",
   "home.section.korea": "Phim Hàn Quốc",
+  "home.loading": "Đang tải trang chủ",
   "home.loadErrorFallback":
     "Không thể tải dữ liệu từ API. Hãy kiểm tra kết nối hoặc đổi Base API URL trong Cài đặt.",
   "home.retry": "Thử lại",
@@ -63,7 +64,7 @@ const vi = {
   "card.playNow": "Phát ngay",
   "card.addFavorite": "Thêm vào Danh sách",
   "card.removeFavorite": "Bỏ yêu thích",
-  "card.removeHistory": "Xóa khỏi Tiếp tục xem",
+  "card.removeHistory": "Ẩn khỏi Tiếp tục xem",
 
   // TitleBar & Window controls
   "titlebar.searchPlaceholder": "Tìm phim, thể loại, diễn viên... (Ctrl+K)",
@@ -368,6 +369,7 @@ const en: Record<I18nKey, string> = {
   "home.section.anime": "Animation & Anime",
   "home.section.action": "Action Thrillers",
   "home.section.korea": "Korean Dramas",
+  "home.loading": "Loading the home page",
   "home.loadErrorFallback":
     "Unable to load data from the API. Check your connection or change the Base API URL in Settings.",
   "home.retry": "Retry",
@@ -390,7 +392,7 @@ const en: Record<I18nKey, string> = {
   "card.playNow": "Play",
   "card.addFavorite": "Add to My List",
   "card.removeFavorite": "Remove from My List",
-  "card.removeHistory": "Remove from Continue Watching",
+  "card.removeHistory": "Hide from Continue Watching",
 
   // TitleBar & Window controls
   "titlebar.searchPlaceholder": "Search movies, genres, cast... (Ctrl+K)",

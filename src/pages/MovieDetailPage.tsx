@@ -1,3 +1,5 @@
+import { CatalogImage } from "../components/CatalogImage";
+import { foldTitle, preferredServer, useWorkspace } from "../services/workspace";
 import { displayTitle, episodeLabel, useI18n } from "../i18n";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -25,6 +27,8 @@ import type {
   SeasonItem,
   UserRatingEntry,
   WatchHistoryEntry,
+  SceneBookmark,
+  FollowedSeries,
 } from "../types/movie";
 import {
   canonicalRatingKey,
@@ -51,6 +55,7 @@ interface MovieDetailPageProps {
     episodeIndex: number,
     seasons: SeasonItem[],
     thumbnails: EpisodeMeta[],
+    startAt?: number,
   ) => void;
   onToggleFavorite: (movie: MovieSummary) => void;
   onOpenRatingModal: (target: RatingTarget) => void;
@@ -65,6 +70,9 @@ interface MovieDetailPageProps {
   onSelectGenre: (slug: string, name: string) => void;
   onSelectCountry: (slug: string, name: string) => void;
 }
+
+const NO_SCENES: SceneBookmark[] = [];
+const NO_SERIES: Record<string, FollowedSeries> = {};
 
 export function MovieDetailPage({
   slug,
@@ -88,12 +96,16 @@ export function MovieDetailPage({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [activeTab, setActiveTab] = useState<"episodes" | "cast">("episodes");
+  const [activeTab, setActiveTab] = useWorkspace<"episodes" | "cast">("tab:" + slug, "episodes");
+  const [scenes, setScenes] = useWorkspace("scenes:" + slug, NO_SCENES);
+  const [following, setFollowing] = useWorkspace("library.following", NO_SERIES);
+  const follow = following[slug];
   const [activeServer, setActiveServer] = useState(0);
   const [seasonDropdownOpen, setSeasonDropdownOpen] = useState(false);
-  const [compactMode, setCompactMode] = useState(false);
-  const [epSearch, setEpSearch] = useState("");
-  const [epSortDesc, setEpSortDesc] = useState(false);
+  const [compactMode, setCompactMode] = useWorkspace("compact:" + slug, false);
+  const [epSearch, setEpSearch] = useWorkspace("episode.search:" + slug, "");
+  const [epSortDesc, setEpSortDesc] = useWorkspace("episode.sort:" + slug, false);
+  const [hideSpoilers, setHideSpoilers] = useWorkspace("detail.hideSpoilers", false);
 
   const historyEntry = detail ? historyBySlug[detail.slug] : undefined;
 
@@ -103,7 +115,6 @@ export function MovieDetailPage({
     setError(null);
     setActiveServer(0);
     setSeasonDropdownOpen(false);
-    setEpSearch("");
     setThumbnails([]);
     setImdbInfo(null);
 
@@ -114,6 +125,14 @@ export function MovieDetailPage({
       .then(([res, relSeasons]) => {
         if (cancelled) return;
         setDetail(res);
+        setActiveServer(preferredServer(res.episodes));
+        const tracked = following[res.slug];
+        const available = res.episodes.some((server) => server.server_data.length > 0);
+        if (tracked && tracked.available !== available) {
+          setFollowing((items) => items[res.slug]
+            ? { ...items, [res.slug]: { ...items[res.slug], available } }
+            : items);
+        }
         setSeasons(relSeasons);
 
         if (res.imdb_id) {
@@ -178,12 +197,12 @@ export function MovieDetailPage({
       originalIndex,
       epNum: parseEpisodeNumber(ep.name, originalIndex),
     }));
-    const q = epSearch.trim().toLowerCase();
+    const q = foldTitle(epSearch.trim());
     const filtered = q
       ? mapped.filter(
           (x) =>
-            x.ep.name.toLowerCase().includes(q) ||
-            episodeLabel(lang, x.ep.name).toLowerCase().includes(q),
+            foldTitle(x.ep.name).includes(q) ||
+            foldTitle(episodeLabel(lang, x.ep.name)).includes(q),
         )
       : mapped;
     return epSortDesc ? [...filtered].reverse() : filtered;
@@ -191,7 +210,7 @@ export function MovieDetailPage({
 
   if (loading) {
     return (
-      <div className="pt-20 pb-16 px-5 lg:px-8 min-h-screen flex flex-col items-center justify-center gap-3 text-neutral-300">
+      <div className="pt-20 pb-16 px-5 lg:px-8 min-h-screen flex flex-col items-center justify-center gap-3 text-neutral-300" data-startup-loading="true">
         <Loader2 className="w-9 h-9 animate-spin text-[#E50914]" />
         <span className="text-sm">{t("detail.loading")}</span>
       </div>
@@ -256,7 +275,7 @@ export function MovieDetailPage({
         if (eIdx >= 0) return [i, eIdx];
       }
     }
-    return [0, 0];
+    return [preferredServer(detail.episodes), 0];
   };
 
   const handlePrimaryPlay = () => {
@@ -264,6 +283,10 @@ export function MovieDetailPage({
     const [sIdx, eIdx] = findResumeIndices();
     onStartPlay(detail, sIdx, eIdx, seasons, thumbnails);
   };
+  const [plannedServerIndex, plannedEpisodeIndex] = findResumeIndices();
+  const plannedServer = detail.episodes[plannedServerIndex];
+  const plannedEpisode = plannedServer?.server_data[plannedEpisodeIndex];
+  const continuing = Boolean(plannedEpisode && historyEntry?.episode_slug === plannedEpisode.slug);
 
   const getEpisodeProgress = (epSlug: string) => {
     const fromMap = historyEntry?.episodes?.[epSlug];
@@ -289,7 +312,7 @@ export function MovieDetailPage({
       {/* Cinematic Backdrop Banner */}
       <div className="relative w-full h-[46vh] min-h-[320px] max-h-[480px] overflow-hidden bg-[#121015]">
         {backdrop ? (
-          <img
+          <CatalogImage
             src={backdrop}
             alt={movieTitle}
             className="w-full h-full object-cover object-center"
@@ -318,7 +341,7 @@ export function MovieDetailPage({
           {/* Poster */}
           <div className="w-36 sm:w-44 aspect-[2/3] rounded-2xl overflow-hidden bg-[#17141a] border border-white/15 shadow-[0_20px_50px_rgba(0,0,0,0.75)] shrink-0">
             {poster ? (
-              <img
+              <CatalogImage
                 src={poster}
                 alt={movieTitle}
                 className="w-full h-full object-cover"
@@ -453,7 +476,7 @@ export function MovieDetailPage({
                   className="inline-flex items-center gap-2 px-6 py-2.5 rounded-full bg-gradient-to-r from-[#E50914] to-[#f97316] text-white font-bold text-sm hover:brightness-110 transition-all cursor-pointer shadow-[0_8px_28px_rgba(229,9,20,0.45)]"
                 >
                   <Play className="w-4 h-4 fill-white" />
-                  {historyEntry
+                  {historyEntry && continuing
                     ? historyEntry.position_secs > 5
                       ? t("detail.resumeAt", {
                           ep: episodeLabel(lang, historyEntry.episode_name),
@@ -466,6 +489,20 @@ export function MovieDetailPage({
                 <span className="px-4 py-2 rounded-full glass-pill text-neutral-300 text-xs font-medium">
                   {t("detail.noEpisodesYet")}
                 </span>
+              )}
+
+              {plannedServer && plannedEpisode && (
+                <p className="w-full text-xs text-neutral-300 sm:w-auto">
+                  {plannedServer.server_name} · {episodeLabel(lang, plannedEpisode.name)}
+                  {continuing && historyEntry && historyEntry.duration_secs > historyEntry.position_secs && historyEntry.position_secs > 0 &&
+                    ` · ${lang === "vi" ? "Còn " : ""}${formatTimestamp(historyEntry.duration_secs - historyEntry.position_secs)}${lang === "vi" ? "" : " left"}`}
+                </p>
+              )}
+              {continuing && plannedEpisode && historyEntry && historyEntry.position_secs > 5 && (
+                <button type="button" onClick={() => onStartPlay(detail, plannedServerIndex, plannedEpisodeIndex, seasons, thumbnails, 0)}
+                  className="glass-pill rounded-full px-3 py-2 text-xs font-semibold">
+                  {lang === "vi" ? "Xem lại từ đầu" : "Restart episode"}
+                </button>
               )}
 
               <button
@@ -565,7 +602,43 @@ export function MovieDetailPage({
           </div>
         </div>
 
-        {/* Latest Episode Banner (matching Images 5–8) */}
+        <section className="mx-5 lg:mx-8 my-4 space-y-4">
+        {(detail.movie_type === "series" || follow) && (
+          <div className="glass-panel rounded-xl p-4 flex flex-wrap gap-3 items-center text-sm">
+            <button type="button" aria-pressed={Boolean(follow)} className="glass-pill rounded-lg px-3 py-2" onClick={() => {
+              if (follow) { setFollowing(({[slug]: _, ...rest}) => rest); return; }
+              const movie: MovieSummary = {id: detail.id, slug, name: detail.name, origin_name: detail.origin_name, poster_url: detail.poster_url,
+                thumb_url: detail.thumb_url, year: detail.year, tmdb_type: "tv", vote_average: detail.vote_average, modified_time: null};
+              setFollowing((items) => ({...items, [slug]: {movie, airDate:"", available:detail.episodes.some((server) => server.server_data.length > 0)}}));
+            }}>{follow ? (lang === "vi" ? "Bỏ theo dõi series" : "Unfollow series") : (lang === "vi" ? "Theo dõi series" : "Follow series")}</button>
+            {follow && <>
+              <label className="flex gap-2 items-center">{lang === "vi" ? "Lịch phát" : "Air date"}
+                <input type="date" className="rounded-lg bg-neutral-900 p-2" value={follow.airDate} onChange={(event) => {
+                  const airDate = event.target.value;
+                  setFollowing((items) => ({...items, [slug]: {...follow, airDate, available:detail.episodes.some((server) => server.server_data.length > 0)}}));
+                }} />
+              </label>
+              <span>{detail.episodes.some((server) => server.server_data.length > 0) ? (lang === "vi" ? "Đã có trên VSMOV" : "Available on VSMOV") : (lang === "vi" ? "Chưa có trên VSMOV" : "Unavailable on VSMOV")}</span>
+            </>}
+          </div>
+        )}
+        {scenes.length > 0 && <div className="glass-panel rounded-xl p-4 space-y-3">
+          <h2 className="font-bold">{lang === "vi" ? "Cảnh đã lưu" : "Saved scenes"}</h2>
+          {scenes.map((scene) => {
+            const order = detail.episodes.map((server, index) => ({server,index}))
+              .sort((a,b) => Number(b.server.server_name === scene.serverName) - Number(a.server.server_name === scene.serverName));
+            const match = order.find(({server}) => server.server_data.some((episode) => episode.slug === scene.episodeSlug));
+            return <div key={scene.id} className="flex items-center justify-between gap-4 text-sm">
+              <button type="button" disabled={!match} className="text-left disabled:opacity-40" onClick={() => {
+                if (match) onStartPlay(detail, match.index, match.server.server_data.findIndex((episode) => episode.slug === scene.episodeSlug), seasons, thumbnails, scene.time);
+              }}>{episodeLabel(lang, scene.episodeName)} · {formatTimestamp(scene.time)}{scene.note && " · " + scene.note}</button>
+              <button type="button" title={lang === "vi" ? "Xóa cảnh" : "Remove scene"} onClick={() => setScenes((items) => items.filter((item) => item.id !== scene.id))}>×</button>
+            </div>;
+          })}
+        </div>}
+      </section>
+
+      {/* Latest Episode Banner (matching Images 5–8) */}
         {latestEpisodeLabel && currentServer && (
           <button
             type="button"
@@ -797,6 +870,10 @@ export function MovieDetailPage({
                         />
                       </span>
                     </button>
+                    <button type="button" aria-pressed={hideSpoilers} onClick={() => setHideSpoilers((value) => !value)}
+                      className={`rounded-xl px-3 py-2 text-xs font-semibold ${hideSpoilers ? "glass-active-nav" : "glass-pill"}`}>
+                      {lang === "vi" ? "Ẩn nội dung tập" : "Hide episode spoilers"}
+                    </button>
                   </div>
                 </div>
 
@@ -861,8 +938,10 @@ export function MovieDetailPage({
                   <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
                     {displayedEpisodes.map(({ ep, originalIndex, epNum }) => {
                       const meta = thumbnailByNum[epNum];
-                      const thumbSrc = meta?.image_url || backdrop;
                       const prog = getEpisodeProgress(ep.slug);
+                      const watched = Boolean(prog && prog.duration_secs > 0 && prog.position_secs >= prog.duration_secs - 5);
+                      const contentHidden = hideSpoilers && !watched;
+                      const thumbSrc = contentHidden ? null : meta?.image_url || backdrop;
                       const isCurrent = historyEntry?.episode_slug === ep.slug;
                       const pct =
                         prog && prog.duration_secs > 0 && prog.position_secs > 0
@@ -896,7 +975,7 @@ export function MovieDetailPage({
                         >
                           <div className="relative aspect-video w-full overflow-hidden bg-[#1e1a24]">
                             {thumbSrc ? (
-                              <img
+                              <CatalogImage
                                 src={thumbSrc}
                                 alt={label}
                                 loading="lazy"
@@ -927,11 +1006,15 @@ export function MovieDetailPage({
                               <span className="block text-xs font-bold text-white truncate">
                                 {label}
                               </span>
-                              {meta?.title && (
+                              {meta?.title && !contentHidden && (
                                 <span className="block text-[11px] text-neutral-300 truncate">
                                   {meta.title}
                                 </span>
                               )}
+                              <span className="block text-[11px] text-neutral-300 truncate">
+                                {watched ? (lang === "vi" ? "Đã xem" : "Watched") : prog && prog.position_secs > 0
+                                  ? (lang === "vi" ? "Đang xem" : "In progress") : (lang === "vi" ? "Chưa xem" : "Unwatched")}
+                              </span>
                             </div>
 
                             {pct > 0 && (

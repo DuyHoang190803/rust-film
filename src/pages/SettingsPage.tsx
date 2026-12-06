@@ -1,3 +1,4 @@
+import { flushWorkspace, loadWorkspace, useWorkspace } from "../services/workspace";
 import { useEffect, useState } from "react";
 import {
   CheckCircle2,
@@ -35,6 +36,10 @@ export function SettingsPage({
   onBaseUrlApplied,
 }: SettingsPageProps) {
   const { lang, t } = useI18n();
+  const vi = lang === "vi";
+  const [languagePreference, setLanguagePreference] = useWorkspace("player.language", "any");
+  const [autoNext, setAutoNext] = useWorkspace("player.autoNext", true);
+  const [backupStatus, setBackupStatus] = useState("");
   const [urlInput, setUrlInput] = useState(userData.settings.api_base_url);
   const [savingLang, setSavingLang] = useState(false);
   const [langError, setLangError] = useState<string | null>(null);
@@ -489,6 +494,58 @@ export function SettingsPage({
             <span>{tmdbSaveMessage.text}</span>
           </div>
         )}
+      </section>
+
+      <section className="rounded-2xl glass-panel p-6 space-y-4">
+        <h2 className="font-bold">{vi ? "Thói quen xem" : "Playback preferences"}</h2>
+        <label className="flex items-center justify-between gap-3 text-sm">
+          {vi ? "Ưu tiên bản phát" : "Preferred version"}
+          <select className="rounded bg-[#242129] px-3 py-2" value={languagePreference} onChange={(event) => setLanguagePreference(event.target.value)}>
+            <option value="any">{vi ? "Mặc định" : "Default"}</option>
+            <option value="sub">Vietsub</option>
+            <option value="dub">{vi ? "Thuyết minh / Lồng tiếng" : "Dubbed"}</option>
+          </select>
+        </label>
+        <label className="flex items-center gap-3 text-sm">
+          <input type="checkbox" checked={autoNext} onChange={(event) => setAutoNext(event.target.checked)} />
+          {t("player.autoNext")}
+        </label>
+      </section>
+      <section className="rounded-2xl glass-panel p-6 space-y-3">
+        <h2 className="font-bold">{vi ? "Sao lưu / Khôi phục" : "Backup / Restore"}</h2>
+        <div className="flex flex-wrap items-center gap-3 text-sm">
+          <button className="glass-pill rounded-lg px-3 py-2" type="button" onClick={async () => {
+            try {
+              await flushWorkspace();
+              const data = await tauriApi.getUserData();
+              const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], {type: "application/json"}));
+              const link = document.createElement("a");
+              link.href = url;
+              link.download = "vsmov-backup.json";
+              link.click();
+              setTimeout(() => URL.revokeObjectURL(url), 1500);
+            } catch { setBackupStatus(vi ? "Không tạo được bản sao lưu" : "Cannot create backup"); }
+          }}>{vi ? "Sao lưu" : "Back up"}</button>
+          <label className="glass-pill rounded-lg px-3 py-2">
+            {vi ? "Khôi phục" : "Restore"}
+            <input className="block mt-2" type="file" accept=".json,application/json" onChange={async (event) => {
+              const input = event.currentTarget;
+              const file = input.files?.[0];
+              input.value = "";
+              if (!file) return;
+              try {
+                if (file.size > 8_000_000) throw new Error("File too large");
+                const parsed = JSON.parse(await file.text());
+                if (!window.confirm(vi ? "Thay dữ liệu trên máy bằng bản sao lưu này?" : "Replace local data with this backup?")) return;
+                await flushWorkspace();
+                const next = await tauriApi.restoreBackup(parsed);
+                loadWorkspace(next.workspace);
+                window.location.reload();
+              } catch { setBackupStatus(vi ? "Không khôi phục được bản sao lưu này" : "Cannot restore this backup"); }
+            }} />
+          </label>
+        </div>
+        {backupStatus && <p role="status" className="text-sm text-red-300">{backupStatus}</p>}
       </section>
 
       {/* Cache & Local Data */}

@@ -5,14 +5,16 @@ mod imdb;
 mod models;
 mod storage;
 mod tmdb;
+#[cfg(windows)]
+mod window_motion;
 
-use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
 use crate::api::VsmovClient;
 use crate::imdb::ImdbRatingsStore;
 use crate::storage::UserStore;
 
-const IFRAME_PROGRESS_BRIDGE_JS: &str = r#"
+const IFRAME_PROGRESS_BRIDGE_JS: &str = r##"
 (function() {
   if (window === window.top) return;
   if (window.__vsmovBridgeInstalled) return;
@@ -20,7 +22,12 @@ const IFRAME_PROGRESS_BRIDGE_JS: &str = r#"
 
   if (/(^|\.)streamvsmov\.com$/.test(location.hostname)) {
     var playerStyle = new CSSStyleSheet();
-    playerStyle.replaceSync(".jwplayer .jw-logo-button, .jwplayer .jw-logo { display: none !important; }");
+    playerStyle.replaceSync(
+      ".vsmov-player-brand, .jwplayer .jw-logo-button, .jwplayer .jw-logo { display: none !important; }" +
+      "html[data-vsmov-mini-controls-hidden] :is(.jw-controlbar, .jw-display, .jw-controls-backdrop, .jw-title, #player_top) { display: none !important; }" +
+      "html[data-vsmov-fullscreen] .b_func .item-max { display: none !important; }" +
+      "html[data-vsmov-fullscreen] .b_func .item-min { display: flex !important; }"
+    );
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, playerStyle];
   }
 
@@ -30,6 +37,77 @@ const IFRAME_PROGRESS_BRIDGE_JS: &str = r#"
   var lastEmitMs = 0;
   var attachedVideo = null;
   var jwFirstFrameBound = false;
+  var miniPlayer = false;
+  var playbackPreferences = null;
+  var dragStart = null;
+  var draggedAt = 0;
+
+  function requestHostFullscreen() {
+    postToHost({ type: "VSMOV_TOGGLE_FULLSCREEN" });
+  }
+  if (/(^|\.)streamvsmov\.com$/.test(location.hostname) && typeof Element.prototype.requestFullscreen === "function") {
+    Element.prototype.requestFullscreen = function() {
+      requestHostFullscreen();
+      return Promise.resolve();
+    };
+  }
+
+  function fullscreenControl(target) {
+    return target instanceof Element && target.closest(".item-max, .item-min, .jw-icon-fullscreen");
+  }
+  window.addEventListener("pointerover", function(e) {
+    var control = fullscreenControl(e.target);
+    if (control && control !== fullscreenControl(e.relatedTarget)) postToHost({ type: "VSMOV_PREPARE_FULLSCREEN" });
+  }, true);
+  window.addEventListener("pointerdown", function(e) {
+    if (e.button === 0 && fullscreenControl(e.target)) postToHost({ type: "VSMOV_PREPARE_FULLSCREEN" });
+  }, true);
+  window.addEventListener("click", function(e) {
+    if (!fullscreenControl(e.target)) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    requestHostFullscreen();
+  }, true);
+
+  window.addEventListener("keydown", function(e) {
+    if (!e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey &&
+        (e.key === "F11" || (e.key.toLowerCase() === "f" &&
+         !(e.target instanceof Element && e.target.closest("input, textarea, select, [contenteditable]"))))) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      requestHostFullscreen();
+      return;
+    }
+    if (e.key !== "Escape" || e.repeat || document.fullscreenElement) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    postToHost({ type: "VSMOV_ESCAPE" });
+  }, true);
+
+  window.addEventListener("pointerdown", function(e) {
+    dragStart = null;
+    if (!miniPlayer || e.button !== 0 || !(e.target instanceof Element)) return;
+    if (!e.target.closest("#rp-player, .jwplayer, video")) return;
+    if (e.target.closest("button, a, input, select, [role=button], .jw-controlbar, .jw-display-icon-container, .jw-settings-menu")) return;
+    dragStart = { x: e.clientX, y: e.clientY, id: e.pointerId };
+  }, true);
+  window.addEventListener("pointermove", function(e) {
+    if (!dragStart || dragStart.id !== e.pointerId) return;
+    if (Math.hypot(e.clientX - dragStart.x, e.clientY - dragStart.y) < 6) return;
+    dragStart = null;
+    draggedAt = Date.now();
+    e.preventDefault();
+    postToHost({ type: "VSMOV_DRAG_MINI" });
+  }, true);
+  ["pointerup", "pointercancel"].forEach(function(evt) {
+    window.addEventListener(evt, function() { dragStart = null; }, true);
+  });
+  window.addEventListener("click", function(e) {
+    if (Date.now() - draggedAt < 450) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+  }, true);
 
   function clearEmbedResumeStorage() {
     try {
@@ -70,6 +148,7 @@ const IFRAME_PROGRESS_BRIDGE_JS: &str = r#"
       var jw = window.jwplayer();
       if (jw && typeof jw.on === "function") {
         jwFirstFrameBound = true;
+        jw.on("error", function() { postToHost({ type: "VSMOV_PLAYBACK_ERROR" }); });
         jw.on("firstFrame", function() {
           clearEmbedResumeStorage();
           if (seekTarget !== null && !seekDone) {
@@ -153,6 +232,27 @@ const IFRAME_PROGRESS_BRIDGE_JS: &str = r#"
   function attachVideo(video) {
     if (!video || video === attachedVideo) return;
     attachedVideo = video;
+    applyPlaybackPreferences(video);
+    bindJwFirstFrame();
+    video.addEventListener("error", function() {
+      if (video === attachedVideo) postToHost({ type: "VSMOV_PLAYBACK_ERROR" });
+    });
+
+    function reportMediaSettings() {
+      if (!playbackPreferences || video !== attachedVideo) return;
+      postToHost({ type: "VSMOV_MEDIA_SETTINGS", volume: video.volume,
+        muted: video.muted, rate: video.playbackRate });
+    }
+    video.addEventListener("volumechange", reportMediaSettings);
+    video.addEventListener("ratechange", reportMediaSettings);
+
+    function postPauseState() {
+      postToHost({ type: "VSMOV_PAUSE_STATE", paused: video.paused && !video.ended });
+    }
+
+    ["play", "pause", "ended"].forEach(function(evt) {
+      video.addEventListener(evt, postPauseState);
+    });
 
     ["loadedmetadata", "loadeddata", "canplay", "playing"].forEach(function(evt) {
       video.addEventListener(evt, function() {
@@ -174,6 +274,7 @@ const IFRAME_PROGRESS_BRIDGE_JS: &str = r#"
     });
 
     postToHost({ type: "VSMOV_IFRAME_READY", href: location.href });
+    postPauseState();
     if (seekTarget !== null && !seekDone) {
       applySeek();
     }
@@ -184,10 +285,45 @@ const IFRAME_PROGRESS_BRIDGE_JS: &str = r#"
     if (v) attachVideo(v);
   }
 
+  function applyPlaybackPreferences(video) {
+    if (!video || !playbackPreferences) return;
+    var prefs = playbackPreferences;
+    if (typeof prefs.volume === "number" && isFinite(prefs.volume)) video.volume = Math.max(0, Math.min(1, prefs.volume));
+    if (typeof prefs.muted === "boolean") video.muted = prefs.muted;
+    if (typeof prefs.rate === "number" && prefs.rate >= 0.25 && prefs.rate <= 4) video.playbackRate = prefs.rate;
+  }
+
   window.addEventListener("message", function(e) {
-    if (!e || !e.data || e.data.type !== "VSMOV_SEEK") return;
+    if (e.source !== window.top || !e.data) return;
+    if (e.data.type === "VSMOV_MINI_CONTROLS") {
+      miniPlayer = e.data.mini === true;
+      if (!miniPlayer) dragStart = null;
+      document.documentElement.toggleAttribute("data-vsmov-mini-controls-hidden", e.data.hidden === true);
+      document.documentElement.toggleAttribute("data-vsmov-fullscreen", e.data.fullscreen === true);
+      return;
+    }
+    if (e.data.type === "VSMOV_PLAYBACK_COMMAND") {
+      var video = attachedVideo || document.querySelector("video");
+      if (!video) return;
+      switch (e.data.action) {
+        case "pause": if (!video.paused) video.pause(); break;
+        case "toggle": if (video.paused) video.play().catch(function() {}); else video.pause(); break;
+        case "mute": video.muted = !video.muted; break;
+        case "back": video.currentTime = Math.max(0, video.currentTime - 10); break;
+        case "forward":
+          if (isFinite(video.duration)) video.currentTime = Math.min(video.duration, video.currentTime + 10);
+          break;
+      }
+      return;
+    }
+    if (e.data.type === "VSMOV_MEDIA_SETTINGS") {
+      playbackPreferences = e.data.prefs || {};
+      applyPlaybackPreferences(attachedVideo);
+      return;
+    }
+    if (e.data.type !== "VSMOV_SEEK") return;
     var t = Number(e.data.time);
-    if (!isFinite(t) || t <= 0) return;
+    if (!isFinite(t) || t < 0) return;
     clearEmbedResumeStorage();
     seekTarget = t;
     seekDone = false;
@@ -220,41 +356,69 @@ const IFRAME_PROGRESS_BRIDGE_JS: &str = r#"
   setInterval(scanForVideo, 500);
   postToHost({ type: "VSMOV_IFRAME_READY", href: location.href });
 })();
-"#;
+"##;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let client = VsmovClient::new().expect("failed to initialize HTTP client");
-
-    tauri::Builder::default()
-        .manage(client)
+    let builder = tauri::Builder::default();
+    #[cfg(windows)]
+    let builder = builder
+        .manage(window_motion::MotionPreview::default())
+        .manage(window_motion::StartupLayer::default());
+    builder
         .manage(commands::PointerTracker::default())
         .manage(commands::MiniPlayerState::default())
+        .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Focused(false)) {
+                let _ = window.emit("vsmov-player-deactivated", ());
+            }
+            #[cfg(windows)]
+            if matches!(event, tauri::WindowEvent::Focused(_) | tauri::WindowEvent::Resized(_)) {
+                update_webview_memory_target(window);
+            }
+        })
         .setup(|app| {
             let app_data_dir = app
                 .path()
                 .app_data_dir()
                 .expect("failed to resolve app data dir");
             let user_store = UserStore::load_or_create(&app_data_dir);
+            #[cfg(windows)]
+            let splash = app.state::<window_motion::StartupLayer>().show(app.handle(), &user_store);
+            app.manage(VsmovClient::new().expect("failed to initialize HTTP client"));
             let imdb_store = ImdbRatingsStore::new(&app_data_dir);
             app.manage(user_store);
             app.manage(imdb_store);
 
             // Build main frameless window programmatically so we can block embed ad-popups.
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+            let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("VSMOV")
                 .inner_size(1280.0, 760.0)
                 .min_inner_size(960.0, 600.0)
                 .decorations(false)
+                .visible(false)
+                .background_color(tauri::window::Color(12, 11, 14, 255))
                 .center()
                 .initialization_script_for_all_frames(IFRAME_PROGRESS_BRIDGE_JS)
                 .on_new_window(|_url, _features| tauri::webview::NewWindowResponse::Deny)
                 .build()?;
+            #[cfg(windows)]
+            if let Some(rect) = splash {
+                app.state::<window_motion::StartupLayer>().attach(&window, &rect);
+            }
+            #[cfg(not(windows))]
+            let _ = window;
 
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            commands::show_startup_window,
+            commands::finish_startup_window,
             commands::get_home_sections,
+            commands::get_cached_home_sections,
+            commands::refresh_home_section,
+            commands::save_workspace,
+            commands::restore_backup,
             commands::get_movie_detail,
             commands::get_related_seasons,
             commands::get_episode_thumbnails,
@@ -273,6 +437,9 @@ pub fn run() {
             commands::clear_cache,
             commands::set_player_pointer_tracking,
             commands::set_mini_player_mode,
+            commands::prepare_window_motion,
+            commands::set_player_fullscreen,
+            commands::toggle_animated_maximize,
             commands::update_tmdb_api_key,
             commands::test_tmdb_key,
             commands::get_tmdb_genres,
@@ -285,4 +452,29 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running VSMOV application");
+}
+
+#[cfg(windows)]
+fn update_webview_memory_target(window: &tauri::Window) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+    };
+    use windows::core::Interface;
+
+    let Some(webview) = window.app_handle().get_webview_window(window.label()) else { return };
+    let window = window.clone();
+    let _ = webview.with_webview(move |webview| unsafe {
+        let Ok(core) = webview.controller().CoreWebView2() else { return };
+        let Ok(core) = core.cast::<ICoreWebView2_19>() else { return };
+        let target = if window.is_minimized().unwrap_or(false) {
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+        } else {
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+        };
+        let mut current = COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL;
+        if core.MemoryUsageTargetLevel(&mut current).is_ok() && current != target {
+            let _ = core.SetMemoryUsageTargetLevel(target);
+        }
+    });
 }

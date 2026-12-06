@@ -1,30 +1,188 @@
 <!doctype html>
-<html lang="vi" class="dark">
+<html lang="vi" class="dark" data-vsmov-starting>
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
     <title>VSMOV</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap"
       rel="stylesheet"
+      media="print"
+      onload="this.media='all'"
     />
     <style>
+      :root {
+        color-scheme: dark;
+        --startup-sidebar: 64px;
+        --home-gutter: 20px;
+        --home-poster-width: 212px;
+      }
+
       html,
       body,
       #root {
-        background-color: #141414;
+        background-color: #0c0b0e;
         color: #f5f5f5;
         margin: 0;
         padding: 0;
         height: 100%;
         font-family: "Be Vietnam Pro", "Segoe UI", system-ui, -apple-system, sans-serif;
       }
+
+      .startup-shell { min-height: 100%; overflow: hidden; }
+      .startup-sidebar {
+        position: fixed;
+        inset: 0 auto 0 0;
+        width: var(--startup-sidebar);
+        box-sizing: border-box;
+        display: flex;
+        flex-direction: column;
+        background: #17131c;
+        border-right: 1px solid #ffffff14;
+      }
+      .startup-brand, .startup-settings, .startup-link {
+        display: flex;
+        gap: 12px;
+        align-items: center;
+      }
+      .startup-brand, .startup-settings { min-height: 56px; padding: 0 20px; flex-shrink: 0; }
+      .startup-brand { border-bottom: 1px solid #ffffff0f; }
+      .startup-settings { margin-top: auto; border-top: 1px solid #ffffff0f; }
+      .startup-logo { width: 32px; height: 32px; border-radius: 8px; flex: none; }
+      .startup-links { min-height: 0; overflow: hidden; padding: 16px 12px; }
+      .startup-link { height: 42px; padding: 0 14px; margin-bottom: 4px; border-radius: 12px; }
+      .startup-link:first-child { background: #21191f; }
+      .startup-icon { width: 16px; height: 16px; border-radius: 5px; flex: none; }
+      .startup-label { display: none; width: 86px; height: 9px; border-radius: 5px; }
+      .startup-collections { display: none; margin-top: 26px; padding-top: 19px; border-top: 1px solid #ffffff0f; }
+      .startup-collections .startup-label { margin: 0 0 16px 14px; }
+      .startup-topbar {
+        height: 56px;
+        margin-left: var(--startup-sidebar);
+        padding: 0 var(--home-gutter);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        background: #120e13;
+      }
+      .startup-search { width: min(384px, 65%); height: 34px; border-radius: 999px; }
+      .startup-window-buttons { display: flex; gap: 22px; }
+      .startup-window-buttons .startup-icon { width: 11px; height: 11px; border-radius: 3px; }
+      .startup-shell .home-skeleton { margin-left: var(--startup-sidebar); padding-top: 8px; }
+
+      .home-skeleton { padding: 64px var(--home-gutter) 24px; overflow: hidden; }
+      .home-featured-frame, .home-skeleton__hero { height: clamp(268px, 40vh, 420px); }
+      .home-skeleton__hero {
+        position: relative;
+        box-sizing: border-box;
+        overflow: hidden;
+        display: flex;
+        align-items: end;
+        margin-top: 16px;
+        padding: 28px;
+        border-radius: 16px;
+        border: 1px solid #ffffff16;
+        background: linear-gradient(115deg, #17141b 15%, #211c24 66%, #18151d);
+      }
+      .home-skeleton__copy { width: min(68%, 650px); }
+      .home-skeleton__chips, .home-skeleton__actions { display: flex; gap: 10px; }
+      .home-skeleton__chips .startup-block { width: 52px; height: 20px; border-radius: 999px; }
+      .home-skeleton__chips .startup-block:first-child { width: 72px; }
+      .home-skeleton__title { width: min(80%, 420px); height: 46px; margin: 15px 0 12px; border-radius: 8px; }
+      .home-skeleton__subtitle { width: 24%; height: 15px; margin-bottom: 21px; border-radius: 5px; }
+      .home-skeleton__line { height: 12px; margin-bottom: 10px; border-radius: 5px; }
+      .home-skeleton__line--short { width: 74%; }
+      .home-skeleton__actions { margin-top: 25px; }
+      .home-skeleton__actions .startup-block { width: 136px; height: 44px; border-radius: 999px; }
+      .home-skeleton__actions .startup-block:nth-child(2) { width: 160px; }
+      .home-skeleton__actions .startup-block:last-child { width: 106px; }
+      .home-skeleton__row { padding: 12px 0 20px; }
+      .home-skeleton__heading { width: 154px; height: 28px; margin-bottom: 18px; border-radius: 5px; }
+      .home-skeleton__posters { display: flex; gap: 14px; }
+      .home-skeleton__poster { flex: 0 0 var(--home-poster-width); height: calc(var(--home-poster-width) * 9 / 16 + 56px); border-radius: 12px; }
+
+      .startup-block { position: relative; overflow: hidden; background: #2b2631; }
+      .home-skeleton__poster { background: #201c26; }
+      .startup-block::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(100deg, transparent 16%, #ffffff0e 50%, transparent 84%);
+        transform: translateX(-100%);
+        animation: startup-shimmer 1.75s ease-in-out infinite;
+      }
+      @keyframes startup-shimmer { to { transform: translateX(100%); } }
+
+      @media (min-width: 1024px) {
+        :root { --startup-sidebar: 224px; --home-gutter: 32px; --home-poster-width: 252px; }
+        .startup-label, .startup-collections { display: block; }
+      }
+      @media (max-width: 767px) {
+        .home-skeleton__hero { padding: 28px; }
+        .home-skeleton__copy { width: min(88%, 650px); }
+        .home-skeleton__title { height: 36px; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .startup-block::after { animation: none; }
+      }
     </style>
   </head>
-  <body class="bg-[#141414] text-neutral-100 antialiased selection:bg-[#E50914] selection:text-white">
-    <div id="root"></div>
+  <body class="text-neutral-100 antialiased selection:bg-[#E50914] selection:text-white">
+    <div id="root">
+      <div class="startup-shell" aria-hidden="true">
+        <aside class="startup-sidebar">
+          <div class="startup-brand"><div class="startup-block startup-logo"></div><div class="startup-block startup-label"></div></div>
+          <div class="startup-links">
+            <div class="startup-link"><div class="startup-block startup-icon"></div><div class="startup-block startup-label"></div></div>
+            <div class="startup-link"><div class="startup-block startup-icon"></div><div class="startup-block startup-label"></div></div>
+            <div class="startup-link"><div class="startup-block startup-icon"></div><div class="startup-block startup-label"></div></div>
+            <div class="startup-link"><div class="startup-block startup-icon"></div><div class="startup-block startup-label"></div></div>
+            <div class="startup-link"><div class="startup-block startup-icon"></div><div class="startup-block startup-label"></div></div>
+            <div class="startup-link"><div class="startup-block startup-icon"></div><div class="startup-block startup-label"></div></div>
+            <div class="startup-link"><div class="startup-block startup-icon"></div><div class="startup-block startup-label"></div></div>
+            <div class="startup-collections">
+              <div class="startup-block startup-label"></div>
+              <div class="startup-link"><div class="startup-block startup-icon"></div><div class="startup-block startup-label"></div></div>
+              <div class="startup-link"><div class="startup-block startup-icon"></div><div class="startup-block startup-label"></div></div>
+              <div class="startup-link"><div class="startup-block startup-icon"></div><div class="startup-block startup-label"></div></div>
+              <div class="startup-link"><div class="startup-block startup-icon"></div><div class="startup-block startup-label"></div></div>
+            </div>
+          </div>
+          <div class="startup-settings"><div class="startup-block startup-icon"></div><div class="startup-block startup-label"></div></div>
+        </aside>
+        <header class="startup-topbar">
+          <div class="startup-block startup-search"></div>
+          <div class="startup-window-buttons">
+            <div class="startup-block startup-icon"></div><div class="startup-block startup-icon"></div><div class="startup-block startup-icon"></div>
+          </div>
+        </header>
+        <div class="home-skeleton">
+          <div class="home-skeleton__row">
+            <div class="startup-block home-skeleton__heading"></div>
+            <div class="home-skeleton__posters">
+              <div class="startup-block home-skeleton__poster"></div><div class="startup-block home-skeleton__poster"></div><div class="startup-block home-skeleton__poster"></div><div class="startup-block home-skeleton__poster"></div><div class="startup-block home-skeleton__poster"></div><div class="startup-block home-skeleton__poster"></div><div class="startup-block home-skeleton__poster"></div>
+            </div>
+          </div>
+          <div class="home-skeleton__hero">
+            <div class="home-skeleton__copy">
+              <div class="home-skeleton__chips"><div class="startup-block"></div><div class="startup-block"></div><div class="startup-block"></div><div class="startup-block"></div></div>
+              <div class="startup-block home-skeleton__title"></div>
+              <div class="startup-block home-skeleton__subtitle"></div>
+              <div class="startup-block home-skeleton__line"></div>
+              <div class="startup-block home-skeleton__line"></div>
+              <div class="startup-block home-skeleton__line home-skeleton__line--short"></div>
+              <div class="home-skeleton__actions"><div class="startup-block"></div><div class="startup-block"></div><div class="startup-block"></div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <script>
+      window.__TAURI_INTERNALS__?.invoke("show_startup_window").catch(console.error);
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

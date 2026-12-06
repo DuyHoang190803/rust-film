@@ -23,6 +23,10 @@ import type {
 
 export const tauriApi = {
   getHomeSections: () => invoke<HomeSection[]>("get_home_sections"),
+  getCachedHomeSections: () => invoke<HomeSection[]>("get_cached_home_sections"),
+  refreshHomeSection: (section: HomeSection) => invoke<HomeSection>("refresh_home_section", { section }),
+  saveWorkspace: (changes: Record<string, unknown>) => invoke<void>("save_workspace", { changes }),
+  restoreBackup: (backup: UserData) => invoke<UserData>("restore_backup", { backup }),
 
   getMovieDetail: (slug: string) =>
     invoke<MovieDetail>("get_movie_detail", { slug }),
@@ -90,8 +94,16 @@ export const tauriApi = {
   setPlayerPointerTracking: (active: boolean) =>
     invoke<void>("set_player_pointer_tracking", { active }),
 
+  prepareWindowMotion: (kind: "mini" | "fullscreen" | "maximize") => {
+    void invoke<void>("prepare_window_motion", { kind }).catch(console.error);
+  },
+
   setMiniPlayerMode: (enabled: boolean) =>
-    invoke<boolean>("set_mini_player_mode", { enabled }),
+    invoke<boolean>("set_mini_player_mode", { enabled, reducedMotion: window.matchMedia("(prefers-reduced-motion: reduce)").matches }),
+  setPlayerFullscreen: (enabled: boolean) =>
+    invoke<boolean>("set_player_fullscreen", { enabled, reducedMotion: window.matchMedia("(prefers-reduced-motion: reduce)").matches }),
+  toggleAnimatedMaximize: () =>
+    invoke<void>("toggle_animated_maximize", { reducedMotion: window.matchMedia("(prefers-reduced-motion: reduce)").matches }),
 
   updateTmdbApiKey: (key: string) =>
     invoke<UserData>("update_tmdb_api_key", { key }),

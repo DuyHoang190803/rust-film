@@ -1,17 +1,31 @@
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use tauri::{Emitter, State};
+use tauri::{Emitter, Manager, State};
 
 use crate::api::VsmovClient;
 use crate::imdb::ImdbRatingsStore;
 use crate::models::{
     ApiTestResult, BrowseParams, EpisodeMeta, FavoriteEntry, HomeSection, ImdbRatingInfo,
-    MovieDetail, PaginatedMovies, SeasonItem, TaxonomiesBundle, TaxonomyItem, TmdbChartPage,
+    MovieDetail, MovieSummary, PaginatedMovies, Pagination, SeasonItem, TaxonomiesBundle, TaxonomyItem, TmdbChartPage,
     TmdbChartParams, TmdbGenre, TmdbResolveResult, TmdbTestResult, UserData, WatchHistoryEntry,
 };
 use crate::storage::UserStore;
 use crate::tmdb;
+
+#[tauri::command]
+pub async fn show_startup_window(window: tauri::WebviewWindow) -> Result<(), String> {
+    window.show().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn finish_startup_window(window: tauri::WebviewWindow) {
+    #[cfg(windows)]
+    crate::window_motion::finish_startup(&window).await;
+    #[cfg(not(windows))]
+    let _ = window;
+}
 
 #[derive(Default)]
 pub struct PointerTracker {
@@ -36,6 +50,8 @@ pub fn set_player_pointer_tracking(
     let handle = tauri::async_runtime::spawn(async move {
         let mut ticker = tokio::time::interval(Duration::from_millis(100));
         let mut last_pos: Option<(f64, f64)> = None;
+        let mut last_inside = None;
+        let mut mini_sample = None;
         let mut last_emit = Instant::now() - Duration::from_secs(1);
 
         loop {
@@ -53,25 +69,24 @@ pub fn set_player_pointer_tracking(
                 continue;
             };
 
+            remember_mini_window(&window, &mut mini_sample);
             let inside = pos.x >= origin.x as f64
                 && pos.x <= origin.x as f64 + size.width as f64
                 && pos.y >= origin.y as f64
                 && pos.y <= origin.y as f64 + size.height as f64;
 
-            if !inside {
-                last_pos = None;
-                continue;
-            }
-
             let moved = match last_pos {
                 Some((lx, ly)) => (pos.x - lx).abs() >= 2.0 || (pos.y - ly).abs() >= 2.0,
                 None => true,
             };
-            last_pos = Some((pos.x, pos.y));
+            last_pos = inside.then_some((pos.x, pos.y));
 
-            if moved && last_emit.elapsed() >= Duration::from_millis(200) {
+            if last_inside != Some(inside)
+                || (inside && moved && last_emit.elapsed() >= Duration::from_millis(200))
+            {
+                last_inside = Some(inside);
                 last_emit = Instant::now();
-                let _ = window.emit("player-pointer-move", ());
+                let _ = window.emit("player-pointer-activity", inside);
             }
         }
     });
@@ -85,7 +100,41 @@ pub async fn get_home_sections(
     store: State<'_, UserStore>,
 ) -> Result<Vec<HomeSection>, String> {
     let base_url = store.get_api_base_url();
-    client.get_home_sections(&base_url).await
+    let sections = client.get_home_sections(&base_url).await?;
+    store.merge_home_cache(&base_url, sections.clone());
+    Ok(sections)
+}
+
+#[tauri::command]
+pub fn get_cached_home_sections(store: State<'_, UserStore>) -> Vec<HomeSection> {
+    store.cached_home(&store.get_api_base_url())
+}
+
+#[tauri::command]
+pub async fn refresh_home_section(
+    section: HomeSection,
+    client: State<'_, VsmovClient>,
+    store: State<'_, UserStore>,
+) -> Result<HomeSection, String> {
+    let base_url = store.get_api_base_url();
+    let mut section = section;
+    section.items = client.browse_movies(&base_url, BrowseParams {
+        kind: section.source_kind.clone(), slug: Some(section.source_slug.clone()),
+        page: Some(1), limit: Some(24), year: None, country: None,
+        category: None, movie_type: None, status: None
+    }).await?.items;
+    store.merge_home_cache(&base_url, vec![section.clone()]);
+    Ok(section)
+}
+
+#[tauri::command]
+pub fn save_workspace(changes: std::collections::HashMap<String, serde_json::Value>, store: State<'_, UserStore>) -> Result<(), String> {
+    store.save_workspace(changes)
+}
+
+#[tauri::command]
+pub fn restore_backup(backup: UserData, store: State<'_, UserStore>) -> Result<UserData, String> {
+    store.restore_backup(backup)
 }
 
 #[tauri::command]
@@ -129,9 +178,50 @@ pub async fn search_movies(
     store: State<'_, UserStore>,
 ) -> Result<PaginatedMovies, String> {
     let base_url = store.get_api_base_url();
-    client
-        .search_movies(&base_url, &keyword, page.unwrap_or(1), limit.unwrap_or(24))
-        .await
+    let page = page.unwrap_or(1).max(1);
+    let limit = limit.unwrap_or(24).clamp(1, 48);
+    let remote = client.search_movies(&base_url, &keyword, page, limit).await;
+    if remote.as_ref().is_ok_and(|result| result.pagination.total_items > 0 || !result.items.is_empty()) {
+        return remote;
+    }
+    let query = fold_search(keyword.trim());
+    if query.chars().count() < 2 { return remote; }
+    let mut seen = std::collections::HashSet::new();
+    let mut matches: Vec<_> = store.cached_home(&base_url).into_iter().flat_map(|row| row.items)
+        .filter(|item| (fold_search(&item.name).contains(&query) || fold_search(&item.origin_name).contains(&query))
+            && seen.insert(item.slug.clone())).collect();
+    let slug = query.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).collect::<Vec<_>>().join("-");
+    if slug.contains('-') && !seen.contains(&slug) {
+        if let Ok(detail) = client.get_movie_detail(&base_url, &slug).await {
+            if !detail.slug.is_empty() && !detail.name.is_empty() && seen.insert(detail.slug.clone()) {
+                matches.insert(0, MovieSummary {
+                    id: detail.id, slug: detail.slug, name: detail.name, origin_name: detail.origin_name,
+                    poster_url: detail.poster_url, thumb_url: detail.thumb_url, year: detail.year,
+                    tmdb_type: detail.movie_type, tmdb_id: detail.tmdb_id, tmdb_season: detail.tmdb_season,
+                    imdb_id: detail.imdb_id, vote_average: detail.vote_average, modified_time: None,
+                });
+            }
+        }
+    }
+    if matches.is_empty() { return remote; }
+    let count = matches.len() as u32;
+    Ok(PaginatedMovies {
+        items: matches.into_iter().skip(((page - 1) as usize).saturating_mul(limit as usize)).take(limit as usize).collect(),
+        pagination: Pagination { total_items: count, per_page: limit, current_page: page, total_pages: count.div_ceil(limit) },
+    })
+}
+
+fn fold_search(text: &str) -> String {
+    let letters = [("àáảãạăằắẳẵặâầấẩẫậ", 'a'), ("èéẻẽẹêềếểễệ", 'e'), ("ìíỉĩị", 'i'),
+        ("òóỏõọôồốổỗộơờớởỡợ", 'o'), ("ùúủũụưừứửữự", 'u'), ("ỳýỷỹỵ", 'y'), ("đ", 'd')];
+    text.to_lowercase().chars().filter(|c| !('\u{0300}'..='\u{036f}').contains(c))
+        .map(|c| letters.iter().find(|(group, _)| group.contains(c)).map_or(c, |(_, a)| *a)).collect()
+}
+
+#[cfg(test)]
+#[test]
+fn folds_vietnamese_search_titles() {
+    assert_eq!(fold_search("Hố Đen Tử Thần"), "ho den tu than");
 }
 
 #[tauri::command]
@@ -232,83 +322,363 @@ pub async fn test_api_connection(
 }
 
 #[derive(Clone)]
+
 pub struct SavedWindowGeometry {
-    pub was_maximized: bool,
-    pub pos: tauri::PhysicalPosition<i32>,
-    pub size: tauri::PhysicalSize<u32>,
+    was_maximized: bool,
+    rect: MiniRect,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
+pub(super) struct MiniRect {
+    pub(super) x: i32,
+    pub(super) y: i32,
+    pub(super) width: u32,
+    pub(super) height: u32,
+    pub(super) monitor: Option<String>,
+    pub(super) scale: f64,
+}
+
+#[cfg(windows)]
+impl MiniRect {
+    pub(super) fn interpolate(&self, target: &Self, progress: f64) -> Self {
+        let progress = progress.clamp(0.0, 1.0);
+        let amount = progress * progress * (3.0 - 2.0 * progress);
+        let lerp = |a: i32, b: i32| (a as f64 + (b as f64 - a as f64) * amount).round() as i32;
+        Self {
+            x: lerp(self.x, target.x),
+            y: lerp(self.y, target.y),
+            width: lerp(self.width as i32, target.width as i32) as u32,
+            height: lerp(self.height as i32, target.height as i32) as u32,
+            ..target.clone()
+        }
+    }
 }
 
 #[derive(Default)]
 pub struct MiniPlayerState {
     saved: Mutex<Option<SavedWindowGeometry>>,
+    fullscreen: Mutex<Option<SavedWindowGeometry>>,
+    before_maximize: Mutex<Option<MiniRect>>,
+    transition: tokio::sync::Mutex<()>,
+}
+
+fn window_rect(window: &tauri::WebviewWindow) -> Option<MiniRect> {
+    let position = window.outer_position().ok()?;
+    let size = window.outer_size().ok()?;
+    Some(MiniRect {
+        x: position.x, y: position.y, width: size.width, height: size.height,
+        monitor: window.current_monitor().ok().flatten().and_then(|m| m.name().cloned()),
+        scale: window.scale_factor().unwrap_or(1.0),
+    })
+}
+
+fn fit_mini(rect: &mut MiniRect, monitor: &tauri::Monitor, snap: bool) {
+    let work = monitor.work_area();
+    let scale = monitor.scale_factor();
+    let ratio = scale / rect.scale.max(0.1);
+    rect.width = ((rect.width as f64 * ratio) as u32).clamp(1, work.size.width.max(1));
+    rect.height = ((rect.height as f64 * ratio) as u32).clamp(1, work.size.height.max(1));
+    let left = work.position.x;
+    let top = work.position.y;
+    let right = left + (work.size.width - rect.width) as i32;
+    let bottom = top + (work.size.height - rect.height) as i32;
+    (rect.x, rect.y) = fit_origin(rect.x, rect.y, left, top, right, bottom);
+    if snap {
+        let distance = (14.0 * scale).round() as i32;
+        if rect.x - left <= distance { rect.x = left; }
+        if right - rect.x <= distance { rect.x = right; }
+        if rect.y - top <= distance { rect.y = top; }
+        if bottom - rect.y <= distance { rect.y = bottom; }
+    }
+    rect.monitor = monitor.name().cloned();
+    rect.scale = scale;
+}
+
+fn fit_origin(x: i32, y: i32, left: i32, top: i32, right: i32, bottom: i32) -> (i32, i32) {
+    (x.clamp(left, right), y.clamp(top, bottom))
+}
+
+#[test]
+fn restores_window_above_taskbar_and_supports_a_monitor_left_of_primary() {
+    assert_eq!(fit_origin(520, 580, 0, 0, 640, 272), (520, 272));
+    assert_eq!(fit_origin(-1500, 30, -1920, 0, -1280, 272), (-1500, 30));
+}
+
+fn restore_rect(window: &tauri::WebviewWindow, mut rect: MiniRect) -> MiniRect {
+    let monitor = window.available_monitors().unwrap_or_default().into_iter()
+        .find(|monitor| monitor.name() == rect.monitor.as_ref())
+        .or_else(|| window.current_monitor().ok().flatten())
+        .or_else(|| window.primary_monitor().ok().flatten());
+    if let Some(monitor) = monitor {
+        fit_mini(&mut rect, &monitor, false);
+    }
+    rect
+}
+
+#[cfg(windows)]
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn SetWindowPos(hwnd: isize, after: isize, x: i32, y: i32, width: i32, height: i32, flags: u32) -> i32;
+    fn SystemParametersInfoW(action: u32, ui: u32, value: *mut i32, flags: u32) -> i32;
+    fn GetAsyncKeyState(key: i32) -> i16;
+}
+
+pub(super) fn set_window_rect(window: &tauri::WebviewWindow, rect: &MiniRect, discard_previous_pixels: bool) {
+    #[cfg(windows)]
+    if let Ok(hwnd) = window.hwnd() {
+        let flags = 0x0004 | 0x0010 | if discard_previous_pixels { 0x0100 } else { 0 };
+        // Set both position and size as a single Windows composition update.
+        if unsafe { SetWindowPos(hwnd.0 as isize, 0, rect.x, rect.y,
+            rect.width as i32, rect.height as i32, flags) } != 0 {
+            return;
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = discard_previous_pixels;
+    let _ = window.set_position(tauri::PhysicalPosition::new(rect.x, rect.y));
+    let _ = window.set_size(tauri::PhysicalSize::new(rect.width, rect.height));
+}
+
+#[cfg(windows)]
+fn motion_enabled() -> bool {
+    let mut enabled = 1;
+    unsafe { SystemParametersInfoW(0x1042, 0, &mut enabled, 0); }
+    enabled != 0
+}
+
+#[derive(Clone, Copy)]
+enum WindowLanding {
+    Restored,
+    Maximized,
+}
+
+impl WindowLanding {
+    fn apply(self, window: &tauri::WebviewWindow, rect: &MiniRect) -> Result<(), String> {
+        match self {
+            Self::Maximized => {
+                if window.current_monitor().ok().flatten().and_then(|monitor| monitor.name().cloned()) != rect.monitor {
+                    set_window_rect(window, rect, false);
+                }
+                window.maximize().map_err(|error| error.to_string())
+            }
+            Self::Restored => {
+                if window.is_maximized().unwrap_or(false) {
+                    window.unmaximize().map_err(|error| error.to_string())?;
+                }
+                set_window_rect(window, rect, false);
+                Ok(())
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MotionKind {
+    Mini,
+    Fullscreen,
+    Maximize,
 }
 
 #[tauri::command]
-pub fn set_mini_player_mode(
-    enabled: bool,
-    window: tauri::WebviewWindow,
-    state: State<'_, MiniPlayerState>,
-) -> Result<bool, String> {
-    let mut guard = state.saved.lock().unwrap();
-
-    if enabled {
-        if window.is_fullscreen().unwrap_or(false) {
-            let _ = window.set_fullscreen(false);
+pub async fn prepare_window_motion(kind: MotionKind, window: tauri::WebviewWindow) {
+    #[cfg(windows)]
+    {
+        let state = window.state::<MiniPlayerState>();
+        let Ok(transition) = state.transition.try_lock() else { return };
+        let rect = window_rect(&window);
+        drop(transition);
+        if let Some(rect) = rect {
+            window.state::<crate::window_motion::MotionPreview>().prepare(&window, kind, rect).await;
         }
+    }
+    #[cfg(not(windows))]
+    let _ = (kind, window);
+}
 
-        if guard.is_none() {
-            let was_maximized = window.is_maximized().unwrap_or(false);
-            let pos = window
-                .outer_position()
-                .unwrap_or(tauri::PhysicalPosition::new(100, 100));
-            let size = window
-                .outer_size()
-                .unwrap_or(tauri::PhysicalSize::new(1280, 760));
-            *guard = Some(SavedWindowGeometry {
-                was_maximized,
-                pos,
-                size,
-            });
-            if was_maximized {
-                let _ = window.unmaximize();
+async fn animate_window(
+    window: &tauri::WebviewWindow,
+    from: &MiniRect,
+    target: &MiniRect,
+    reduced_motion: bool,
+    kind: MotionKind,
+    landing: WindowLanding,
+) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use crate::window_motion::{on_ui, WindowMotion};
+        let animated = !reduced_motion && motion_enabled();
+        let motion = if from != target {
+            WindowMotion::start(window, kind, from, target, animated).await
+        } else {
+            None
+        };
+        let rect = target.clone();
+        let result = on_ui(window, move |window| landing.apply(window, &rect))
+            .await
+            .ok_or_else(|| "Cannot update the window".to_owned())?;
+        if let Some(motion) = motion.filter(|_| result.is_ok()) {
+            if animated {
+                motion.play(from, target).await;
+            } else {
+                motion.jump(target).await;
             }
+            motion.reveal(animated).await;
         }
+        result
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (from, reduced_motion, kind);
+        landing.apply(window, target)
+    }
+}
 
+fn remember_mini_window(window: &tauri::WebviewWindow, sample: &mut Option<(MiniRect, Instant)>) {
+    let state = window.state::<MiniPlayerState>();
+    let Ok(_transition) = state.transition.try_lock() else { return };
+    if state.saved.lock().unwrap().is_none() || window.is_minimized().unwrap_or(false) || window.is_maximized().unwrap_or(false) {
+        *sample = None;
+        return;
+    }
+    let Some(rect) = window_rect(window) else { return };
+    match sample {
+        Some((last, at)) if *last == rect => {
+            if at.elapsed() < Duration::from_millis(260) { return; }
+        }
+        _ => { *sample = Some((rect, Instant::now())); return; }
+    }
+    #[cfg(windows)]
+    if unsafe { GetAsyncKeyState(1) } < 0 { return; }
+
+    let monitor = window.current_monitor().ok().flatten()
+        .or_else(|| window.primary_monitor().ok().flatten());
+    let mut target = rect.clone();
+    if let Some(monitor) = monitor {
+        fit_mini(&mut target, &monitor, true);
+        if (target.x, target.y, target.width, target.height) != (rect.x, rect.y, rect.width, rect.height) {
+            let handle = window.clone();
+            let snapped = target.clone();
+            let _ = window.run_on_main_thread(move || set_window_rect(&handle, &snapped, false));
+        }
+    }
+    let store = window.state::<UserStore>();
+    if store.workspace_value::<MiniRect>("mini.geometry").as_ref() != Some(&target) {
+        let _ = store.save_workspace([("mini.geometry".into(), serde_json::json!(target))].into());
+    }
+}
+
+#[tauri::command]
+pub async fn set_mini_player_mode(enabled: bool, reduced_motion: bool, window: tauri::WebviewWindow) -> Result<bool, String> {
+    let state = window.state::<MiniPlayerState>();
+    let _transition = state.transition.lock().await;
+    if enabled == state.saved.lock().unwrap().is_some() { return Ok(enabled); }
+
+    let store = window.state::<UserStore>();
+    let from = window_rect(&window).ok_or_else(|| "Cannot read window geometry".to_string())?;
+    if enabled {
+        let previous_fullscreen = state.fullscreen.lock().unwrap().take();
+        let was_maximized = window.is_maximized().unwrap_or(false);
+        let previous = previous_fullscreen.unwrap_or_else(|| SavedWindowGeometry { was_maximized, rect: from.clone() });
         let _ = window.set_min_size(Some(tauri::LogicalSize::new(360.0, 202.0)));
-        window
-            .set_size(tauri::LogicalSize::new(540.0, 304.0))
-            .map_err(|e| format!("Không thể thu nhỏ cửa sổ mini: {e}"))?;
-
-        if let Ok(Some(monitor)) = window.current_monitor() {
-            let scale = window.scale_factor().unwrap_or(1.0);
-            let mon_pos = monitor.position();
-            let mon_size = monitor.size();
-            let mini_w = (540.0 * scale).round() as i32;
-            let mini_h = (304.0 * scale).round() as i32;
-            let margin_x = (24.0 * scale).round() as i32;
-            let margin_y = (64.0 * scale).round() as i32;
-            let x = (mon_pos.x + mon_size.width as i32 - mini_w - margin_x).max(mon_pos.x);
-            let y = (mon_pos.y + mon_size.height as i32 - mini_h - margin_y).max(mon_pos.y);
-            let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
-        }
-
-        window
-            .set_always_on_top(true)
-            .map_err(|e| format!("Không thể ghim cửa sổ luôn nổi: {e}"))?;
-        Ok(true)
+        let saved = store.workspace_value::<MiniRect>("mini.geometry");
+        let monitor = saved.as_ref().and_then(|rect| {
+            let name = rect.monitor.as_ref()?;
+            window.available_monitors().ok()?.into_iter().find(|m| m.name() == Some(name))
+        }).or_else(|| window.current_monitor().ok().flatten())
+          .or_else(|| window.primary_monitor().ok().flatten());
+        let mut target = saved.unwrap_or_else(|| {
+            let scale = monitor.as_ref().map_or(from.scale, |m| m.scale_factor());
+            let mut target = MiniRect { width: (540.0 * scale) as u32, height: (304.0 * scale) as u32, scale, ..from.clone() };
+            if let Some(monitor) = &monitor {
+                let work = monitor.work_area();
+                target.x = work.position.x + work.size.width as i32 - target.width as i32 - 18;
+                target.y = work.position.y + work.size.height as i32 - target.height as i32 - 18;
+            }
+            target
+        });
+        if let Some(monitor) = &monitor { fit_mini(&mut target, monitor, false); }
+        *state.saved.lock().unwrap() = Some(previous);
+        animate_window(&window, &from, &target, reduced_motion, MotionKind::Mini, WindowLanding::Restored).await?;
+        window.set_always_on_top(store.workspace_value("mini.pinned").unwrap_or(true)).map_err(|e| e.to_string())?;
     } else {
+        let previous = state.saved.lock().unwrap().take().unwrap();
+        let _ = store.save_workspace([("mini.geometry".into(), serde_json::json!(from))].into());
+        let target = restore_rect(&window, previous.rect);
+        let landing = if previous.was_maximized { WindowLanding::Maximized } else { WindowLanding::Restored };
+        animate_window(&window, &from, &target, reduced_motion, MotionKind::Mini, landing).await?;
         let _ = window.set_always_on_top(false);
         let _ = window.set_min_size(Some(tauri::LogicalSize::new(960.0, 600.0)));
-
-        if let Some(prev) = guard.take() {
-            let _ = window.set_size(prev.size);
-            let _ = window.set_position(prev.pos);
-            if prev.was_maximized {
-                let _ = window.maximize();
-            }
-        }
-        Ok(false)
     }
+    Ok(enabled)
+}
+
+fn display_rect(window: &tauri::WebviewWindow, fullscreen: bool) -> Result<MiniRect, String> {
+    let monitor = window.current_monitor().ok().flatten()
+        .or_else(|| window.primary_monitor().ok().flatten())
+        .ok_or_else(|| "Cannot locate the display".to_string())?;
+    let work = monitor.work_area();
+    let (pos, size) = if fullscreen { (monitor.position(), monitor.size()) }
+        else { (&work.position, &work.size) };
+    Ok(MiniRect { x: pos.x, y: pos.y, width: size.width, height: size.height,
+        monitor: monitor.name().cloned(), scale: monitor.scale_factor() })
+}
+
+fn keep_normal_z_order(window: &tauri::WebviewWindow) {
+    let _ = window.set_always_on_top(false);
+    #[cfg(windows)]
+    if let Ok(hwnd) = window.hwnd() {
+        // HWND_NOTOPMOST plus NOMOVE, NOSIZE and NOACTIVATE.
+        unsafe { SetWindowPos(hwnd.0 as isize, -2, 0, 0, 0, 0, 0x0013 | 0x4000); }
+    }
+}
+
+#[tauri::command]
+pub async fn set_player_fullscreen(enabled: bool, reduced_motion: bool, window: tauri::WebviewWindow) -> Result<bool, String> {
+    let state = window.state::<MiniPlayerState>();
+    let _transition = state.transition.lock().await;
+    if enabled == state.fullscreen.lock().unwrap().is_some() { return Ok(enabled); }
+    let from = window_rect(&window).ok_or_else(|| "Cannot read window geometry".to_string())?;
+    if enabled {
+        let target = display_rect(&window, true)?;
+        let was_maximized = window.is_maximized().unwrap_or(false);
+        let previous_mini = state.saved.lock().unwrap().take();
+        if previous_mini.is_some() {
+            let _ = window.state::<UserStore>().save_workspace([("mini.geometry".into(), serde_json::json!(from))].into());
+        }
+        let previous = previous_mini.unwrap_or_else(|| SavedWindowGeometry { was_maximized, rect: from.clone() });
+        *state.fullscreen.lock().unwrap() = Some(previous);
+        animate_window(&window, &from, &target, reduced_motion, MotionKind::Fullscreen, WindowLanding::Restored).await?;
+        keep_normal_z_order(&window);
+    } else {
+        let previous = state.fullscreen.lock().unwrap().take().unwrap();
+        let landing = if previous.was_maximized { WindowLanding::Maximized } else { WindowLanding::Restored };
+        let target = restore_rect(&window, previous.rect);
+        animate_window(&window, &from, &target, reduced_motion, MotionKind::Fullscreen, landing).await?;
+        let _ = window.set_min_size(Some(tauri::LogicalSize::new(960.0, 600.0)));
+    }
+    Ok(enabled)
+}
+
+#[tauri::command]
+pub async fn toggle_animated_maximize(reduced_motion: bool, window: tauri::WebviewWindow) -> Result<(), String> {
+    let state = window.state::<MiniPlayerState>();
+    let _transition = state.transition.lock().await;
+    let from = window_rect(&window).ok_or_else(|| "Cannot read window geometry".to_string())?;
+    if window.is_maximized().map_err(|e| e.to_string())? {
+        let previous = state.before_maximize.lock().unwrap().take();
+        if let Some(target) = previous {
+            let target = restore_rect(&window, target);
+            animate_window(&window, &from, &target, reduced_motion, MotionKind::Maximize, WindowLanding::Restored).await?;
+        } else {
+            window.unmaximize().map_err(|e| e.to_string())?;
+        }
+    } else {
+        let target = display_rect(&window, false)?;
+        *state.before_maximize.lock().unwrap() = Some(from.clone());
+        animate_window(&window, &from, &target, reduced_motion, MotionKind::Maximize, WindowLanding::Maximized).await?;
+    }
+    Ok(())
 }
 
 #[tauri::command]

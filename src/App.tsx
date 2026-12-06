@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, RefreshCw } from "lucide-react";
 import type {
   AppPage,
@@ -9,10 +9,12 @@ import type {
   MovieSummary,
   PlayerSession,
   SeasonItem,
+  SceneBookmark,
   TaxonomiesBundle,
   UserData,
   WatchHistoryEntry,
 } from "./types/movie";
+import { flushWorkspace, getWorkspace, pageKey, preferredServer, setWorkspace, useWorkspace } from "./services/workspace";
 import { formatTimestamp, tauriApi } from "./services/tauriApi";
 import {
   I18nContext,
@@ -24,9 +26,11 @@ import {
 import { Sidebar } from "./components/Sidebar";
 import { TitleBar } from "./components/TitleBar";
 import { HeroBanner } from "./components/HeroBanner";
+import { HomeSkeleton } from "./components/HomeSkeleton";
 import { HotCarousel } from "./components/HotCarousel";
 import { MovieRow } from "./components/MovieRow";
 import { VideoPlayerModal } from "./components/VideoPlayerModal";
+import { CatalogVisible } from "./components/CatalogImage";
 import { RatingModal, type RatingTarget } from "./components/RatingModal";
 import { MovieDetailPage } from "./pages/MovieDetailPage";
 import { BrowsePage } from "./pages/BrowsePage";
@@ -56,24 +60,37 @@ const KNOWN_HOME_SECTION_IDS = new Set([
   "korea",
 ]);
 
-export function App() {
-  const [page, setPage] = useState<AppPage>({ name: "home" });
-  const [previousPage, setPreviousPage] = useState<AppPage>({ name: "home" });
+const HOME_PAGE: AppPage = { name: "home" };
+const EMPTY_SLUGS: string[] = [];
+
+export function App({ initialData }: { initialData?: UserData } = {}) {
+  const [page, setPage] = useWorkspace<AppPage>("route", HOME_PAGE);
+  const [previousPage, setPreviousPage] = useWorkspace<AppPage>("detail.back", HOME_PAGE);
+  const route = pageKey(page);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const scrollReady = useRef(false);
+  const [hiddenHistory, setHiddenHistory] = useWorkspace("library.hidden", EMPTY_SLUGS);
+  const [recent, setRecent] = useWorkspace("search.recent", EMPTY_SLUGS);
   const [scrolled, setScrolled] = useState(false);
-  const [userData, setUserData] = useState<UserData>(EMPTY_USER_DATA);
+  const [userData, setUserData] = useState<UserData>(initialData ?? EMPTY_USER_DATA);
   const [sections, setSections] = useState<HomeSection[]>([]);
   const [taxonomies, setTaxonomies] = useState<TaxonomiesBundle | null>(null);
   const [homeLoading, setHomeLoading] = useState(true);
   const [homeError, setHomeError] = useState<string | null>(null);
   const [reloadVersion, setReloadVersion] = useState(0);
+  const [staleRows, setStaleRows] = useState<string[]>([]);
+  const [retryingRows, setRetryingRows] = useState<string[]>([]);
 
   const [playerSession, setPlayerSession] = useState<PlayerSession | null>(
     null,
   );
+  const playing = playerSession !== null;
+  const playerExtrasRequest = useRef(0);
   const [playerSeasons, setPlayerSeasons] = useState<SeasonItem[]>([]);
   const [playerThumbnails, setPlayerThumbnails] = useState<EpisodeMeta[]>([]);
   const [ratingTarget, setRatingTarget] = useState<RatingTarget | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [undo, setUndo] = useState<(() => void) | null>(null);
 
   const lang = userData.settings.language ?? "vi";
   const i18nValue = useMemo(
@@ -97,43 +114,94 @@ export function App() {
     }, 3000);
   }, []);
 
-  useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 24);
-    window.addEventListener("scroll", onScroll, { passive: true });
-    return () => window.removeEventListener("scroll", onScroll);
-  }, []);
+  useLayoutEffect(() => {
+    if (playing) return;
+    const root = document.getElementById("root");
+    const content = contentRef.current;
+    if (!root || !content) return;
+    const saved = getWorkspace("scroll:" + route, 0);
+    const focus = getWorkspace("focus:" + route, "");
+    scrollReady.current = false;
+    root.scrollTop = 0;
 
-  useEffect(() => {
-    tauriApi
-      .getUserData()
-      .then(setUserData)
-      .catch(() => {});
-  }, []);
+    const restore = () => {
+      if (!scrollReady.current) {
+        root.scrollTop = saved;
+        if (root.scrollTop >= saved - 1) scrollReady.current = true;
+      }
+      if (focus && getWorkspace("focus:" + route, "") === focus) {
+        const card = Array.from(content.querySelectorAll<HTMLElement>("[data-focus-key]"))
+          .find((node) => node.dataset.focusKey === focus);
+        if (card) {
+          card.focus({ preventScroll: true });
+          setWorkspace("focus:" + route, "");
+        }
+      }
+    };
+    const observer = new ResizeObserver(restore);
+    observer.observe(content);
+    restore();
+    const allowScroll = () => { scrollReady.current = true; };
+    const timeout = window.setTimeout(allowScroll, 8000);
+    const onScroll = () => {
+      setScrolled(root.scrollTop > 24);
+      if (scrollReady.current) setWorkspace("scroll:" + route, root.scrollTop);
+    };
+    root.addEventListener("scroll", onScroll, { passive: true });
+    root.addEventListener("wheel", allowScroll, { passive: true });
+    root.addEventListener("pointerdown", allowScroll);
+    window.addEventListener("keydown", allowScroll);
+    return () => {
+      observer.disconnect();
+      window.clearTimeout(timeout);
+      root.removeEventListener("scroll", onScroll);
+      root.removeEventListener("wheel", allowScroll);
+      root.removeEventListener("pointerdown", allowScroll);
+      window.removeEventListener("keydown", allowScroll);
+    };
+  }, [route, playing]);
 
   useEffect(() => {
     let cancelled = false;
     setHomeLoading(true);
     setHomeError(null);
-
-    Promise.all([tauriApi.getHomeSections(), tauriApi.getTaxonomies()])
-      .then(([sec, tax]) => {
+    tauriApi.getTaxonomies().then((data) => {
+      if (!cancelled) setTaxonomies(data);
+    }).catch(() => {});
+    void (async () => {
+      const cached = await tauriApi.getCachedHomeSections().catch(() => []);
+      if (cancelled) return;
+      setSections(cached);
+      setStaleRows([]);
+      try {
+        const fresh = await tauriApi.getHomeSections();
         if (cancelled) return;
-        setSections(sec);
-        setTaxonomies(tax);
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setHomeError(typeof err === "string" ? err : "");
-        }
-      })
-      .finally(() => {
+        const stale = cached.filter((row) => !fresh.some((item) => item.id === row.id));
+        setSections([...fresh, ...stale]);
+        setStaleRows(stale.map((row) => row.id));
+      } catch (error) {
+        if (cancelled) return;
+        setStaleRows(cached.map((row) => row.id));
+        setHomeError(typeof error === "string" ? error : "");
+      } finally {
         if (!cancelled) setHomeLoading(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
+      }
+    })();
+    return () => { cancelled = true; };
   }, [reloadVersion]);
+
+  const refreshHomeRow = async (row: HomeSection) => {
+    setRetryingRows((ids) => [...ids, row.id]);
+    try {
+      const fresh = await tauriApi.refreshHomeSection(row);
+      setSections((items) => items.map((item) => item.id === row.id ? fresh : item));
+      setStaleRows((ids) => ids.filter((id) => id !== row.id));
+    } catch {
+      showToast(t("home.loadErrorFallback"));
+    } finally {
+      setRetryingRows((ids) => ids.filter((id) => id !== row.id));
+    }
+  };
 
   const favoriteSlugs = useMemo(
     () => new Set(userData.favorites.map((f) => f.slug)),
@@ -150,7 +218,7 @@ export function App() {
 
   const continueWatchingItems = useMemo<MovieSummary[]>(
     () =>
-      userData.history.map((h) => ({
+      userData.history.filter((h) => !hiddenHistory.includes(h.slug)).map((h) => ({
         id: h.slug,
         name: h.name,
         origin_name: h.origin_name,
@@ -162,7 +230,7 @@ export function App() {
         vote_average: null,
         modified_time: null,
       })),
-    [userData.history],
+    [userData.history, hiddenHistory],
   );
 
   const continueSubtitles = useMemo(() => {
@@ -171,7 +239,9 @@ export function App() {
       const ep = episodeLabel(lang, h.episode_name);
       map[h.slug] =
         h.position_secs > 5
-          ? `${ep} · ${formatTimestamp(h.position_secs)}`
+          ? h.duration_secs > h.position_secs
+            ? ep + " · " + (lang === "vi" ? "còn " : "") + formatTimestamp(h.duration_secs - h.position_secs) + (lang === "en" ? " left" : "")
+            : ep + " · " + formatTimestamp(h.position_secs)
           : `${ep} · ${h.server_name}`;
     }
     return map;
@@ -193,7 +263,7 @@ export function App() {
   const handleToggleFavorite = useCallback(
     async (movie: MovieSummary) => {
       try {
-        const [added, next] = await tauriApi.toggleFavorite({
+        const favorite = {
           slug: movie.slug,
           name: movie.name,
           origin_name: movie.origin_name,
@@ -201,8 +271,17 @@ export function App() {
           thumb_url: movie.thumb_url,
           year: movie.year,
           added_at: Math.floor(Date.now() / 1000),
-        });
+        };
+        const [added, next] = await tauriApi.toggleFavorite(favorite);
         setUserData(next);
+        if (!added) setUndo(() => () => {
+          void tauriApi.getUserData().then(async (data) => {
+            if (!data.favorites.some((item) => item.slug === favorite.slug)) {
+              const [, restored] = await tauriApi.toggleFavorite(favorite);
+              setUserData(restored);
+            }
+          }).catch(console.error);
+        });
         const title = displayTitle(lang, movie.name, movie.origin_name).primary;
         showToast(
           added
@@ -247,14 +326,16 @@ export function App() {
 
   const handleRemoveHistory = useCallback(
     async (slug: string) => {
+      const entry = historyBySlug[slug];
       try {
         const next = await tauriApi.removeWatchHistory(slug);
         setUserData(next);
+        if (entry) setUndo(() => () => { void tauriApi.recordWatchHistory(entry).then(setUserData); });
       } catch {
         // Ignore
       }
     },
-    [],
+    [historyBySlug],
   );
 
   const handleSaveRating = useCallback(
@@ -308,39 +389,45 @@ export function App() {
   );
 
   const navigate = useCallback((nextPage: AppPage) => {
-    setPage((cur) => {
-      if (cur.name !== "detail" && nextPage.name === "detail") {
-        setPreviousPage(cur);
-      }
-      return nextPage;
-    });
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  }, []);
+    if (pageKey(nextPage) === route) return;
+    if (nextPage.name === "detail" && page.name !== "detail") {
+      setPreviousPage(page);
+      const focused = document.activeElement?.closest<HTMLElement>("[data-focus-key]");
+      setWorkspace("focus:" + route, focused?.dataset.focusKey ?? "movie:" + nextPage.slug);
+    }
+    setPage(nextPage);
+    void flushWorkspace().catch(console.error);
+  }, [page, route, setPage, setPreviousPage]);
 
-  const openDetail = useCallback(
-    (slug: string) => {
-      navigate({ name: "detail", slug });
-    },
-    [navigate],
-  );
+  const openDetail = useCallback((slug: string) => {
+    navigate({ name: "detail", slug });
+  }, [navigate]);
+
+  const submitSearch = (keyword: string) => {
+    if (keyword.trim()) {
+      setRecent((items) => [keyword, ...items.filter((item) => item !== keyword)].slice(0, 8));
+      navigate({ name: "search", keyword });
+    }
+  };
 
   const fetchPlayerExtras = useCallback((movie: MovieDetail) => {
-    tauriApi
-      .getRelatedSeasons(movie.slug)
-      .then((rel) => {
-        setPlayerSeasons(rel);
-        const seasonNum =
-          rel.find((s) => s.slug === movie.slug)?.season_number ??
-          movie.tmdb_season ??
-          null;
-        return tauriApi.getEpisodeThumbnails(
-          movie.imdb_id,
-          movie.origin_name,
-          seasonNum,
-        );
-      })
-      .then(setPlayerThumbnails)
-      .catch(() => {});
+    const request = ++playerExtrasRequest.current;
+    void (async () => {
+      const seasons = await tauriApi.getRelatedSeasons(movie.slug);
+      if (request !== playerExtrasRequest.current) return;
+      setPlayerSeasons(seasons);
+      const season = seasons.find((item) => item.slug === movie.slug)?.season_number ??
+        movie.tmdb_season ?? null;
+      const thumbnails = await tauriApi.getEpisodeThumbnails(movie.imdb_id, movie.origin_name, season);
+      if (request === playerExtrasRequest.current) setPlayerThumbnails(thumbnails);
+    })().catch(() => {});
+  }, []);
+
+  const closePlayer = useCallback(() => {
+    playerExtrasRequest.current++;
+    setPlayerSession(null);
+    setPlayerSeasons([]);
+    setPlayerThumbnails([]);
   }, []);
 
   const handlePlayQuick = useCallback(
@@ -353,7 +440,7 @@ export function App() {
           return;
         }
         const hist = historyBySlug[slug];
-        let srvIdx = 0;
+        let srvIdx = preferredServer(detail.episodes);
         let epIdx = 0;
         if (hist) {
           const foundSrv = detail.episodes.findIndex(
@@ -385,10 +472,12 @@ export function App() {
       episodeIndex: number,
       seasons: SeasonItem[],
       thumbnails: EpisodeMeta[],
+      startAt?: number,
     ) => {
+      playerExtrasRequest.current++;
       setPlayerSeasons(seasons);
       setPlayerThumbnails(thumbnails);
-      setPlayerSession({ movie, serverIndex, episodeIndex });
+      setPlayerSession({ movie, serverIndex, episodeIndex, startAt });
       if (seasons.length === 0 || thumbnails.length === 0) {
         fetchPlayerExtras(movie);
       }
@@ -405,7 +494,8 @@ export function App() {
     [fetchPlayerExtras],
   );
 
-  const heroCandidates = sections[0]?.items ?? [];
+  const latest = sections.find((section) => section.id === "latest") ?? sections[0];
+  const heroCandidates = latest?.items ?? [];
 
   const hotTopItems = useMemo<MovieSummary[]>(() => {
     const seen = new Set<string>();
@@ -426,25 +516,56 @@ export function App() {
   return (
     <I18nContext.Provider value={i18nValue}>
     <div className="min-h-screen app-ambient-bg text-neutral-100">
-      <div className="ambient-backdrop" aria-hidden="true" />
+      {!playing && <div className="ambient-backdrop" aria-hidden="true" />}
 
       <Sidebar
         currentPage={page}
-        hidden={playerSession !== null}
+        hidden={playing}
         onNavigate={navigate}
       />
 
       <TitleBar
         currentPage={page}
         scrolled={scrolled}
-        hidden={playerSession !== null}
-        onSearchSubmit={(keyword) => navigate({ name: "search", keyword })}
+        hidden={playing}
+        onSearchSubmit={submitSearch}
+        recentSearches={recent}
+        continueWatching={continueWatchingItems.slice(0, 4)}
+        onPlayRecent={handlePlayQuick}
       />
 
-      <div className="relative z-10 pl-16 lg:pl-56">
+      <CatalogVisible.Provider value={!playing}>
+      <div ref={contentRef} className="relative z-10 pl-16 lg:pl-56 page-enter" key={route} data-startup-route={route} hidden={playing}>
       {/* Main Content View */}
-      {page.name === "home" && (
-        <main className="pb-16">
+      {page.name === "home" && (homeLoading && sections.length === 0 ? (
+        <HomeSkeleton />
+      ) : (
+        <main className="pt-16 pb-16">
+          {/* Continue Watching Row */}
+              {continueWatchingItems.length > 0 && (
+                <MovieRow
+                  title={t("home.continueWatching")}
+                  wide
+                  items={continueWatchingItems}
+                  favoriteSlugs={favoriteSlugs}
+                  subtitlesBySlug={continueSubtitles}
+                  progressBySlug={continueProgress}
+                  onSeeAll={() => navigate({ name: "mylist" })}
+                  onOpenDetail={openDetail}
+                  onPlayQuick={handlePlayQuick}
+                  onToggleFavorite={handleToggleFavorite}
+                  onRemoveHistory={(slug) => {
+                    setHiddenHistory((items) => [...new Set([...items, slug])]);
+                    setUndo(() => () => setHiddenHistory((items) => items.filter((item) => item !== slug)));
+                  }}
+                />
+              )}
+          {continueWatchingItems.length === 0 && latest && (
+            <MovieRow wide title={t("home.section.latest")} items={latest.items} favoriteSlugs={favoriteSlugs}
+              onPlayQuick={handlePlayQuick} onOpenDetail={openDetail} onToggleFavorite={handleToggleFavorite}
+              stale={staleRows.includes(latest.id)} retrying={retryingRows.includes(latest.id)} onRetry={() => void refreshHomeRow(latest)}
+              onSeeAll={() => navigate({ name:"browse", title:t("home.section.latest"), params:{kind:latest.source_kind as BrowseKind, slug:latest.source_slug, page:1, limit:24} })} />
+          )}
           <HeroBanner
             candidates={heroCandidates}
             favoriteSlugs={favoriteSlugs}
@@ -454,7 +575,7 @@ export function App() {
           />
 
           {homeError !== null && sections.length === 0 ? (
-            <div className="max-w-lg mx-auto my-12 p-6 rounded-2xl glass-panel border-red-500/30 text-center space-y-4">
+            <div className="max-w-lg mx-auto mt-24 mb-12 p-6 rounded-2xl glass-panel border-red-500/30 text-center space-y-4">
               <AlertCircle className="w-10 h-10 text-[#E50914] mx-auto" />
               <p className="text-sm text-neutral-200">
                 {homeError || t("home.loadErrorFallback")}
@@ -479,22 +600,7 @@ export function App() {
             </div>
           ) : (
             <div className="mt-6 relative z-20 space-y-4">
-              {/* Continue Watching Row */}
-              {continueWatchingItems.length > 0 && (
-                <MovieRow
-                  title={t("home.continueWatching")}
-                  items={continueWatchingItems}
-                  favoriteSlugs={favoriteSlugs}
-                  subtitlesBySlug={continueSubtitles}
-                  progressBySlug={continueProgress}
-                  onSeeAll={() => navigate({ name: "mylist" })}
-                  onOpenDetail={openDetail}
-                  onPlayQuick={handlePlayQuick}
-                  onToggleFavorite={handleToggleFavorite}
-                  onRemoveHistory={handleRemoveHistory}
-                />
-              )}
-
+              {staleRows.length > 0 && <p role="status" className="mx-5 lg:mx-8 text-sm text-amber-200">{lang === "vi" ? "Đang hiển thị dữ liệu lần trước" : "Showing previously loaded data"}</p>}
               {/* Hot / Trending Wide Ranked Carousel */}
               {hotTopItems.length > 0 && (
                 <HotCarousel
@@ -506,27 +612,8 @@ export function App() {
                 />
               )}
 
-              {/* Skeletons on initial home load */}
-              {homeLoading && sections.length === 0 && (
-                <div className="space-y-8 px-8 md:px-14 pt-6">
-                  {Array.from({ length: 3 }).map((_, rowIdx) => (
-                    <div key={rowIdx} className="space-y-3">
-                      <div className="h-5 w-44 rounded skeleton-shimmer" />
-                      <div className="flex gap-3 overflow-hidden">
-                        {Array.from({ length: 7 }).map((__, colIdx) => (
-                          <div
-                            key={colIdx}
-                            className="w-[168px] aspect-[2/3] rounded-md skeleton-shimmer flex-shrink-0"
-                          />
-                        ))}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-
               {/* API Curated Netflix Rows */}
-              {sections.map((section) => {
+              {sections.filter((section) => continueWatchingItems.length > 0 || section.id !== latest?.id).map((section) => {
                 const sectionTitle = KNOWN_HOME_SECTION_IDS.has(section.id)
                   ? t(`home.section.${section.id}` as I18nKey)
                   : section.title;
@@ -534,6 +621,9 @@ export function App() {
                 <MovieRow
                   key={section.id}
                   title={sectionTitle}
+                  stale={staleRows.includes(section.id)}
+                  retrying={retryingRows.includes(section.id)}
+                  onRetry={() => void refreshHomeRow(section)}
                   items={section.items}
                   favoriteSlugs={favoriteSlugs}
                   onSeeAll={() =>
@@ -557,7 +647,7 @@ export function App() {
             </div>
           )}
         </main>
-      )}
+      ))}
 
       {page.name === "detail" && (
         <MovieDetailPage
@@ -630,6 +720,9 @@ export function App() {
           onPlayQuick={handlePlayQuick}
           onToggleFavorite={handleToggleFavorite}
           onRemoveHistory={handleRemoveHistory}
+          ratings={userData.ratings}
+          hiddenHistory={hiddenHistory}
+          onUnhide={(slug) => setHiddenHistory((items) => items.filter((item) => item !== slug))}
         />
       )}
 
@@ -641,20 +734,26 @@ export function App() {
         />
       )}
       </div>
+      </CatalogVisible.Provider>
 
       {/* Video Player Overlay */}
-      <VideoPlayerModal
+      {playerSession && <VideoPlayerModal
         session={playerSession}
         savedHistory={
           playerSession ? historyBySlug[playerSession.movie.slug] : undefined
         }
         seasons={playerSeasons}
         episodeThumbnails={playerThumbnails}
-        onClose={() => setPlayerSession(null)}
+        onClose={closePlayer}
         onSwitchMovie={handleSwitchPlayerMovie}
         onRecordHistory={handleRecordHistory}
         onUpdateProgress={handleUpdateProgress}
-      />
+        onSaveScene={(scene: SceneBookmark) => {
+          const key = "scenes:" + scene.movieSlug;
+          setWorkspace(key, [...getWorkspace<SceneBookmark[]>(key, []), scene]);
+          showToast(lang === "vi" ? "Đã lưu cảnh" : "Scene saved");
+        }}
+      />}
 
       {/* Personal 1-10 Star Rating Modal */}
       <RatingModal
@@ -663,6 +762,12 @@ export function App() {
         onSave={handleSaveRating}
       />
 
+      {undo && (
+        <div role="status" className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[60] glass-panel rounded-xl px-4 py-3 flex gap-4">
+          <button type="button" onClick={() => { undo(); setUndo(null); }}>{lang === "vi" ? "Hoàn tác" : "Undo"}</button>
+          <button type="button" onClick={() => setUndo(null)}>{t("titlebar.close")}</button>
+        </div>
+      )}
       {/* Lightweight Toast */}
       {toastMessage && (
         <div className="fixed bottom-6 right-6 z-50 px-4 py-2.5 rounded-full glass-panel text-xs sm:text-sm font-medium text-white">

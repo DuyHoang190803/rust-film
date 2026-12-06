@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
+import { CatalogImage, CatalogVisible } from "./CatalogImage";
 import { Check, Info, Play, Plus, Star } from "lucide-react";
 import type { MovieDetail, MovieSummary } from "../types/movie";
 import { pickBackdropUrl, stripHtml, tauriApi } from "../services/tauriApi";
@@ -20,6 +21,7 @@ export function HeroBanner({
   onToggleFavorite,
 }: HeroBannerProps) {
   const { lang, t } = useI18n();
+  const visible = useContext(CatalogVisible);
   const slides = candidates.slice(0, 5);
   const [activeIndex, setActiveIndex] = useState(0);
   const [hovered, setHovered] = useState(false);
@@ -28,15 +30,15 @@ export function HeroBanner({
   const activeMovie = slides[activeIndex];
 
   useEffect(() => {
-    if (slides.length <= 1 || hovered) return;
+    if (!visible || slides.length <= 1 || hovered) return;
     const timer = window.setInterval(() => {
       setActiveIndex((prev) => (prev + 1) % slides.length);
     }, 12000);
     return () => window.clearInterval(timer);
-  }, [slides.length, hovered]);
+  }, [slides.length, hovered, visible]);
 
   useEffect(() => {
-    if (!activeMovie || detailMap[activeMovie.slug]) return;
+    if (!visible || !activeMovie || detailMap[activeMovie.slug]) return;
     let cancelled = false;
     tauriApi
       .getMovieDetail(activeMovie.slug)
@@ -49,15 +51,9 @@ export function HeroBanner({
     return () => {
       cancelled = true;
     };
-  }, [activeMovie, detailMap]);
+  }, [activeMovie, detailMap, visible]);
 
-  if (!activeMovie) {
-    return (
-      <div className="pt-16 px-5 lg:px-8">
-        <section className="relative w-full h-[58vh] min-h-[400px] max-h-[600px] rounded-2xl border border-white/[0.08] skeleton-shimmer" />
-      </div>
-    );
-  }
+  if (!activeMovie) return null;
 
   const detail = detailMap[activeMovie.slug];
   const backdrop = pickBackdropUrl(
@@ -70,14 +66,14 @@ export function HeroBanner({
   const heroTitles = displayTitle(lang, activeMovie.name, activeMovie.origin_name);
 
   return (
-    <div className="pt-16 px-5 lg:px-8">
+    <div className="pt-4 px-5 lg:px-8">
       <section
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
-        className="relative w-full h-[60vh] min-h-[420px] max-h-[640px] rounded-2xl overflow-hidden bg-[#141218] border border-white/[0.1] shadow-[0_24px_70px_rgba(0,0,0,0.6)]"
+        className="relative w-full home-featured-frame rounded-2xl overflow-hidden bg-[#141218] border border-white/[0.1] shadow-[0_24px_70px_rgba(0,0,0,0.6)]"
       >
         {backdrop ? (
-          <img
+          <CatalogImage
             key={backdrop}
             src={backdrop}
             alt={activeMovie.name}
@@ -93,7 +89,7 @@ export function HeroBanner({
         <div className="absolute inset-0 bg-gradient-to-t from-[#0c0b0e] via-[#0c0b0e]/25 to-black/25" />
 
         {/* Content overlay */}
-        <div className="relative z-10 h-full flex flex-col justify-end p-6 sm:p-10 lg:p-12 max-w-3xl">
+        <div className="relative z-10 h-full flex flex-col justify-end p-5 sm:p-7 max-w-3xl">
           <div className="flex flex-wrap items-center gap-2 mb-3 text-xs font-medium text-neutral-100">
             <span className="px-2.5 py-0.5 rounded-full bg-gradient-to-r from-[#E50914] to-[#ea580c] text-white font-bold tracking-wide uppercase shadow-[0_0_16px_rgba(229,9,20,0.45)]">
               {t("hero.featured")}
@@ -131,12 +127,12 @@ export function HeroBanner({
           )}
 
           {synopsis && (
-            <p className="mt-3 text-sm sm:text-base text-neutral-200/90 leading-relaxed line-clamp-3 max-w-2xl drop-shadow">
+            <p className="mt-3 text-sm sm:text-base text-neutral-200/90 leading-relaxed line-clamp-2 max-w-2xl drop-shadow">
               {synopsis}
             </p>
           )}
 
-          <div className="mt-6 flex flex-wrap items-center gap-3">
+          <div className="mt-4 flex flex-wrap items-center gap-3">
             <button
               type="button"
               onClick={() => onPlaySlug(activeMovie.slug)}

@@ -4,7 +4,6 @@ use std::time::{Duration, Instant};
 use reqwest::Client;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
-use serde_json::Value;
 use url::Url;
 
 use crate::cache::TtlCache;
@@ -122,7 +121,7 @@ impl VsmovClient {
 
         Ok(Self {
             http,
-            cache: TtlCache::new(250),
+            cache: TtlCache::new(250, 8 * 1024 * 1024),
         })
     }
 
@@ -164,7 +163,7 @@ impl VsmovClient {
         ttl: Duration,
     ) -> Result<T, String> {
         if let Some(cached) = self.cache.get(url).await {
-            if let Ok(parsed) = serde_json::from_value::<T>(cached) {
+            if let Ok(parsed) = serde_json::from_slice::<T>(&cached) {
                 return Ok(parsed);
             }
         }
@@ -182,15 +181,15 @@ impl VsmovClient {
             return Err(format!("API trả về lỗi HTTP {}", status.as_u16()));
         }
 
-        let value: Value = resp
-            .json()
+        let body = resp
+            .bytes()
             .await
             .map_err(|e| format!("Dữ liệu JSON từ API không hợp lệ: {e}"))?;
 
-        let parsed: T = serde_json::from_value(value.clone())
+        let parsed: T = serde_json::from_slice(&body)
             .map_err(|e| format!("Không thể đọc cấu trúc dữ liệu API: {e}"))?;
 
-        self.cache.set(url.to_string(), value, ttl).await;
+        self.cache.set(url.to_string(), &body, ttl).await;
         Ok(parsed)
     }
 

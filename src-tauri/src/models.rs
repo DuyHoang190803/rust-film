@@ -465,6 +465,8 @@ pub struct UserData {
     pub favorites: Vec<FavoriteEntry>,
     #[serde(default)]
     pub ratings: HashMap<String, UserRatingEntry>,
+    #[serde(default)]
+    pub workspace: HashMap<String, serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

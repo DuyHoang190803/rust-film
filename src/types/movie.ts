@@ -175,6 +175,23 @@ export interface UserData {
   history: WatchHistoryEntry[];
   favorites: FavoriteEntry[];
   ratings: Record<string, UserRatingEntry>;
+  workspace?: Record<string, unknown>;
+}
+
+export interface SceneBookmark {
+  id: string;
+  movieSlug: string;
+  episodeSlug: string;
+  episodeName: string;
+  serverName: string;
+  time: number;
+  note: string;
+}
+
+export interface FollowedSeries {
+  movie: MovieSummary;
+  airDate: string;
+  available: boolean;
 }
 
 export interface ApiTestResult {
@@ -189,6 +206,7 @@ export interface PlayerSession {
   movie: MovieDetail;
   serverIndex: number;
   episodeIndex: number;
+  startAt?: number;
 }
 
 export interface ImdbRatingInfo {

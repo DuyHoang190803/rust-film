@@ -1,10 +1,11 @@
+import { FeedTail } from "../components/FeedTail";
+import { useInfiniteFeed } from "../services/useInfiniteFeed";
+import { browseKey, useWorkspace } from "../services/workspace";
 import { useI18n } from "../i18n";
-import { useEffect, useState } from "react";
-import { ChevronLeft, ChevronRight, Filter, RotateCcw } from "lucide-react";
+import { Filter, RotateCcw } from "lucide-react";
 import type {
   BrowseParams,
   MovieSummary,
-  PaginatedMovies,
   TaxonomiesBundle,
 } from "../types/movie";
 import { tauriApi } from "../services/tauriApi";
@@ -31,38 +32,15 @@ export function BrowsePage({
   onToggleFavorite,
 }: BrowsePageProps) {
   const { lang, t } = useI18n();
-  const [params, setParams] = useState<BrowseParams>(initialParams);
-  const [data, setData] = useState<PaginatedMovies | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    setParams(initialParams);
-  }, [initialParams]);
-
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    setError(null);
-
-    tauriApi
-      .browseMovies(params)
-      .then((res) => {
-        if (!cancelled) setData(res);
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setError(typeof err === "string" ? err : "");
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [params]);
+  const [params, setParams] = useWorkspace<BrowseParams>("filters:" + browseKey(initialParams), initialParams);
+  const { page: legacyPage, ...filters } = params;
+  const feed = useInfiniteFeed("browse:" + JSON.stringify(filters), async (page) => {
+    const result = await tauriApi.browseMovies({ ...filters, page });
+    return {items:result.items, totalPages:result.pagination.total_pages, totalItems:result.pagination.total_items};
+  }, (movie) => movie.slug, true, legacyPage);
+  const data = feed.state;
+  const loading = !data || (data.loading && data.page === 0);
+  const error = data?.error ?? null;
 
   const activeCategory =
     params.kind === "genre" ? params.slug || "" : params.category || "";
@@ -184,11 +162,9 @@ export function BrowsePage({
         ? params.slug || "phim-bo"
         : "";
 
-  const currentPage = data?.pagination.current_page ?? params.page ?? 1;
-  const totalPages = data?.pagination.total_pages ?? 1;
 
   return (
-    <div className="pt-20 pb-14 px-5 lg:px-8 min-h-screen space-y-6">
+    <div className="pt-20 pb-14 px-5 lg:px-8 min-h-screen space-y-6" data-startup-loading={loading}>
       {/* Header & Filter Bar */}
       <div className="flex flex-col gap-4">
         <div className="flex items-center justify-between flex-wrap gap-3">
@@ -198,11 +174,7 @@ export function BrowsePage({
             </h1>
             {data && (
               <p className="text-xs text-neutral-400 mt-1">
-                {t("browse.summary", {
-                  count: data.pagination.total_items.toLocaleString(lang),
-                  page: currentPage,
-                  total: totalPages,
-                })}
+                {t("search.count", {count: data.totalItems.toLocaleString(lang)})}
               </p>
             )}
           </div>
@@ -304,16 +276,16 @@ export function BrowsePage({
           {Array.from({ length: 18 }).map((_, idx) => (
             <div
               key={idx}
-              className="aspect-[2/3] rounded-md skeleton-shimmer"
+              className="aspect-[2/3] rounded-xl skeleton-shimmer"
             />
           ))}
         </div>
-      ) : error !== null ? (
+      ) : error !== null && !data?.page ? (
         <div className="py-20 text-center space-y-3">
           <p className="text-red-400 text-sm">{error || t("browse.errorLoad")}</p>
           <button
             type="button"
-            onClick={() => setParams((p) => ({ ...p }))}
+            onClick={() => void feed.loadNext()}
             className="px-4 py-2 rounded bg-[#E50914] text-white text-xs font-semibold cursor-pointer"
           >
             {t("common.retry")}
@@ -338,42 +310,9 @@ export function BrowsePage({
             ))}
           </div>
 
-          {/* Pagination */}
-          {totalPages > 1 && (
-            <div className="flex items-center justify-center gap-3 pt-6">
-              <button
-                type="button"
-                disabled={currentPage <= 1}
-                onClick={() => {
-                  setParams((p) => ({ ...p, page: currentPage - 1 }));
-                  window.scrollTo({ top: 0, behavior: "smooth" });
-                }}
-                className="inline-flex items-center gap-1 px-4 py-2 rounded bg-[#242424] hover:bg-white/15 disabled:opacity-35 disabled:pointer-events-none text-xs font-semibold text-white cursor-pointer"
-              >
-                <ChevronLeft className="w-4 h-4" />
-                {t("common.prevPage")}
-              </button>
-
-              <span className="text-xs text-neutral-300 font-medium px-2">
-                {t("common.pageOf", { page: currentPage, total: totalPages })}
-              </span>
-
-              <button
-                type="button"
-                disabled={currentPage >= totalPages}
-                onClick={() => {
-                  setParams((p) => ({ ...p, page: currentPage + 1 }));
-                  window.scrollTo({ top: 0, behavior: "smooth" });
-                }}
-                className="inline-flex items-center gap-1 px-4 py-2 rounded bg-[#242424] hover:bg-white/15 disabled:opacity-35 disabled:pointer-events-none text-xs font-semibold text-white cursor-pointer"
-              >
-                {t("common.nextPage")}
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            </div>
-          )}
         </>
       )}
+      {Boolean(data?.page) && <FeedTail hasMore={feed.hasMore} loading={Boolean(data?.loading)} error={error} sentinel={feed.sentinel} retry={() => void feed.loadNext()} layout="posters" />}
     </div>
   );
 }

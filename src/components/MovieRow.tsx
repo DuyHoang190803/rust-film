@@ -1,4 +1,5 @@
-import { memo, useRef } from "react";
+import { getWorkspace, setWorkspace } from "../services/workspace";
+import { memo, useLayoutEffect, useRef } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import type { MovieSummary } from "../types/movie";
 import { MovieCard } from "./MovieCard";
@@ -10,6 +11,10 @@ interface MovieRowProps {
   favoriteSlugs: Set<string>;
   subtitlesBySlug?: Record<string, string>;
   progressBySlug?: Record<string, number>;
+  wide?: boolean;
+  stale?: boolean;
+  retrying?: boolean;
+  onRetry?: () => void;
   onSeeAll?: () => void;
   onOpenDetail: (slug: string) => void;
   onPlayQuick?: (slug: string) => void;
@@ -23,6 +28,10 @@ export const MovieRow = memo(function MovieRow({
   favoriteSlugs,
   subtitlesBySlug,
   progressBySlug,
+  wide = false,
+  stale = false,
+  retrying = false,
+  onRetry,
   onSeeAll,
   onOpenDetail,
   onPlayQuick,
@@ -31,6 +40,11 @@ export const MovieRow = memo(function MovieRow({
 }: MovieRowProps) {
   const { t } = useI18n();
   const scrollerRef = useRef<HTMLDivElement>(null);
+
+  const key = "row.scroll:" + title;
+  useLayoutEffect(() => {
+    if (scrollerRef.current) scrollerRef.current.scrollLeft = getWorkspace(key, 0);
+  }, [key, items.length]);
 
   if (items.length === 0) return null;
 
@@ -50,6 +64,11 @@ export const MovieRow = memo(function MovieRow({
         <h2 className="text-lg sm:text-xl font-bold text-neutral-100 tracking-tight">
           {title}
         </h2>
+        {stale && onRetry && (
+          <button type="button" onClick={onRetry} disabled={retrying} className="ml-auto mr-3 text-xs text-amber-200">
+            {t("common.retry")}
+          </button>
+        )}
         {onSeeAll && (
           <button
             type="button"
@@ -74,15 +93,17 @@ export const MovieRow = memo(function MovieRow({
 
         <div
           ref={scrollerRef}
+          onScroll={(event) => setWorkspace(key, event.currentTarget.scrollLeft)}
           className="flex gap-3.5 overflow-x-auto no-scrollbar px-5 lg:px-8 py-2 scroll-smooth"
         >
           {items.map((movie) => (
             <div
               key={movie.slug}
-              className="w-[148px] sm:w-[168px] md:w-[182px] flex-shrink-0"
+              className={wide ? "w-[212px] lg:w-[252px] shrink-0" : "w-[148px] sm:w-[168px] md:w-[182px] shrink-0"}
             >
               <MovieCard
                 movie={movie}
+                wide={wide}
                 isFavorite={favoriteSlugs.has(movie.slug)}
                 subtitleBadge={subtitlesBySlug?.[movie.slug]}
                 progressPercent={progressBySlug?.[movie.slug]}

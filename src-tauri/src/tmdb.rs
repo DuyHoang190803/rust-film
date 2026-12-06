@@ -4,7 +4,6 @@ use std::time::{Duration, Instant};
 use reqwest::RequestBuilder;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
-use serde_json::Value;
 use url::Url;
 
 use crate::api::VsmovClient;
@@ -124,7 +123,7 @@ async fn tmdb_get_cached<T: DeserializeOwned>(
     let (req, cache_key) = apply_tmdb_auth(client.http_client(), path, params, &key)?;
 
     if let Some(cached) = client.cache().get(&cache_key).await {
-        if let Ok(parsed) = serde_json::from_value::<T>(cached) {
+        if let Ok(parsed) = serde_json::from_slice::<T>(&cached) {
             return Ok(parsed);
         }
     }
@@ -142,15 +141,15 @@ async fn tmdb_get_cached<T: DeserializeOwned>(
         return Err(format!("TMDB phản hồi lỗi HTTP {status}."));
     }
 
-    let value: Value = resp
-        .json()
+    let body = resp
+        .bytes()
         .await
         .map_err(|e| format!("Lỗi đọc JSON từ TMDB: {e}"))?;
 
     let parsed: T =
-        serde_json::from_value(value.clone()).map_err(|e| format!("Lỗi phân tích TMDB JSON: {e}"))?;
+        serde_json::from_slice(&body).map_err(|e| format!("Lỗi phân tích TMDB JSON: {e}"))?;
 
-    client.cache().set(cache_key, value, ttl).await;
+    client.cache().set(cache_key, &body, ttl).await;
     Ok(parsed)
 }
 

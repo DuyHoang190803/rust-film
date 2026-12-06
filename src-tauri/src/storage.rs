@@ -7,7 +7,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use url::Url;
 
 use crate::models::{
-    AppSettings, EpisodeProgress, FavoriteEntry, UserData, UserRatingEntry, WatchHistoryEntry,
+    AppSettings, EpisodeProgress, FavoriteEntry, HomeSection, UserData, UserRatingEntry,
+    WatchHistoryEntry,
 };
 
 pub const DEFAULT_API_BASE_URL: &str = "https://vsmov.com/api";
@@ -56,6 +57,7 @@ impl Default for UserData {
             history: Vec::new(),
             favorites: Vec::new(),
             ratings: HashMap::new(),
+            workspace: HashMap::new(),
         }
     }
 }
@@ -126,6 +128,68 @@ impl UserStore {
 
     pub fn get_user_data(&self) -> UserData {
         self.data.lock().unwrap().clone()
+    }
+
+    pub fn workspace_value<T: serde::de::DeserializeOwned>(&self, key: &str) -> Option<T> {
+        let data = self.data.lock().unwrap();
+        serde_json::from_value(data.workspace.get(key)?.clone()).ok()
+    }
+
+    pub fn save_workspace(&self, changes: HashMap<String, serde_json::Value>) -> Result<(), String> {
+        let mut data = self.data.lock().unwrap();
+        let mut updated = data.clone();
+        updated.workspace.extend(changes);
+        self.persist_locked(&updated)?;
+        *data = updated;
+        Ok(())
+    }
+
+    pub fn restore_backup(&self, mut backup: UserData) -> Result<UserData, String> {
+        backup.settings.api_base_url = validate_and_normalize_base_url(&backup.settings.api_base_url)?;
+        if backup.settings.language != "vi" && backup.settings.language != "en" {
+            return Err("Unsupported backup language".into());
+        }
+        let mut data = self.data.lock().unwrap();
+        let previous = serde_json::to_vec_pretty(&*data).map_err(|e| e.to_string())?;
+        fs::write(self.file_path.with_file_name("user_data.before-restore.json"), previous)
+            .map_err(|e| e.to_string())?;
+        self.persist_locked(&backup)?;
+        *data = backup.clone();
+        Ok(backup)
+    }
+
+    pub fn cached_home(&self, base_url: &str) -> Vec<HomeSection> {
+        let _guard = self.data.lock().unwrap();
+        self.read_home_cache(base_url)
+    }
+
+    fn read_home_cache(&self, base_url: &str) -> Vec<HomeSection> {
+        fs::read(self.file_path.with_file_name("home-cache.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<(String, Vec<HomeSection>)>(&bytes).ok())
+            .filter(|(source, _)| source == base_url)
+            .map(|(_, sections)| sections)
+            .unwrap_or_default()
+    }
+
+    pub fn merge_home_cache(&self, base_url: &str, fresh: Vec<HomeSection>) -> Vec<HomeSection> {
+        let _guard = self.data.lock().unwrap();
+        let mut sections = self.read_home_cache(base_url);
+        for section in fresh {
+            if let Some(existing) = sections.iter_mut().find(|item| item.id == section.id) {
+                *existing = section;
+            } else {
+                sections.push(section);
+            }
+        }
+        let path = self.file_path.with_file_name("home-cache.json");
+        let temp = path.with_extension("tmp");
+        if let Ok(json) = serde_json::to_vec(&(base_url, &sections)) {
+            if fs::write(&temp, json).is_ok() {
+                let _ = fs::rename(&temp, &path);
+            }
+        }
+        sections
     }
 
     pub fn get_api_base_url(&self) -> String {
