@@ -118,11 +118,14 @@ pub async fn refresh_home_section(
 ) -> Result<HomeSection, String> {
     let base_url = store.get_api_base_url();
     let mut section = section;
-    section.items = client.browse_movies(&base_url, BrowseParams {
-        kind: section.source_kind.clone(), slug: Some(section.source_slug.clone()),
-        page: Some(1), limit: Some(24), year: None, country: None,
-        category: None, movie_type: None, status: None
-    }).await?.items;
+    section.items = if section.id == crate::api::VIETNAM_HOME_ID {
+        client.fetch_vietnamese_hot(&base_url).await?.items
+    } else {
+        client.browse_movies(&base_url, BrowseParams {
+            kind: section.source_kind.clone(), slug: Some(section.source_slug.clone()),
+            page: Some(1), limit: Some(24), ..BrowseParams::default()
+        }).await?.items
+    };
     store.merge_home_cache(&base_url, vec![section.clone()]);
     Ok(section)
 }

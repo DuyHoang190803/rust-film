@@ -977,6 +977,7 @@ export function MovieDetailPage({
                             {thumbSrc ? (
                               <CatalogImage
                                 src={thumbSrc}
+                                fallbackSrc={backdrop}
                                 alt={label}
                                 loading="lazy"
                                 decoding="async"

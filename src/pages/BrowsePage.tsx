@@ -49,6 +49,9 @@ export function BrowsePage({
   const activeYear =
     params.kind === "year" ? params.slug || "" : params.year || "";
 
+  const listSelectValue =
+    params.kind === "latest" ? "latest" : params.kind === "list" ? params.slug || "subteam" : "";
+
   const applyFilterChange = (patch: {
     listSlug?: string;
     category?: string;
@@ -57,111 +60,27 @@ export function BrowsePage({
     movie_type?: string;
     status?: string;
   }) => {
-    const nextList =
-      patch.listSlug !== undefined
-        ? patch.listSlug
-        : params.kind === "list"
-          ? params.slug || "phim-bo"
-          : params.kind === "latest"
-            ? "latest"
-            : "";
-
-    const nextCategory =
-      patch.category !== undefined ? patch.category : activeCategory;
-    const nextCountry =
-      patch.country !== undefined ? patch.country : activeCountry;
-    const nextYear = patch.year !== undefined ? patch.year : activeYear;
-    const nextType =
-      patch.movie_type !== undefined
-        ? patch.movie_type
-        : params.movie_type || "";
-    const nextStatus =
-      patch.status !== undefined ? patch.status : params.status || "";
-
-    const hasSecondaryFilter = Boolean(
-      nextCategory || nextCountry || nextYear || nextType || nextStatus,
-    );
-
-    if (nextList === "latest" && !hasSecondaryFilter) {
-      setParams({ kind: "latest", page: 1, limit: 24 });
-      return;
+    let list = patch.listSlug ?? listSelectValue;
+    let format = patch.movie_type ?? params.movie_type;
+    const listFormat = list === "phim-bo" ? "series" : list === "phim-le" ? "single" : undefined;
+    if (patch.listSlug !== undefined && listFormat) {
+      format = undefined;
+    } else if (patch.movie_type && listFormat && patch.movie_type !== listFormat) {
+      list = patch.movie_type === "series" ? "phim-bo" : patch.movie_type === "single" ? "phim-le" : "";
     }
-
-    if (nextList && nextList !== "latest") {
-      setParams({
-        kind: "list",
-        slug: nextList,
-        page: 1,
-        limit: 24,
-        category: nextCategory || undefined,
-        country: nextCountry || undefined,
-        year: nextYear || undefined,
-        movie_type: nextType || undefined,
-        status: nextStatus || undefined,
-      });
-      return;
-    }
-
-    if (nextCategory) {
-      setParams({
-        kind: "genre",
-        slug: nextCategory,
-        page: 1,
-        limit: 24,
-        country: nextCountry || undefined,
-        year: nextYear || undefined,
-        movie_type: nextType || undefined,
-        status: nextStatus || undefined,
-      });
-      return;
-    }
-
-    if (nextCountry) {
-      setParams({
-        kind: "country",
-        slug: nextCountry,
-        page: 1,
-        limit: 24,
-        year: nextYear || undefined,
-        movie_type: nextType || undefined,
-        status: nextStatus || undefined,
-      });
-      return;
-    }
-
-    if (nextYear) {
-      setParams({
-        kind: "year",
-        slug: nextYear,
-        page: 1,
-        limit: 24,
-        movie_type: nextType || undefined,
-        status: nextStatus || undefined,
-      });
-      return;
-    }
-
+    const keepCode = params.kind === "code" && patch.listSlug === undefined;
     setParams({
-      kind: "list",
-      slug: "phim-bo",
+      kind: keepCode ? "code" : list === "latest" ? "latest" : list ? "list" : "catalog",
+      slug: keepCode ? params.slug : list && list !== "latest" ? list : undefined,
       page: 1,
-      limit: 24,
-      movie_type: nextType || undefined,
-      status: nextStatus || undefined,
+      limit: initialParams.limit ?? 24,
+      category: (patch.category ?? activeCategory) || undefined,
+      country: (patch.country ?? activeCountry) || undefined,
+      year: (patch.year ?? activeYear) || undefined,
+      movie_type: format || undefined,
+      status: (patch.status ?? params.status) || undefined,
     });
   };
-
-  const resetFilters = () => {
-    setParams({ kind: "list", slug: "phim-bo", page: 1, limit: 24 });
-  };
-
-  const listSelectValue =
-    params.kind === "latest"
-      ? "latest"
-      : params.kind === "list"
-        ? params.slug || "phim-bo"
-        : "";
-
 
   return (
     <div className="pt-20 pb-14 px-5 lg:px-8 min-h-screen space-y-6" data-startup-loading={loading}>
@@ -181,7 +100,7 @@ export function BrowsePage({
 
           <button
             type="button"
-            onClick={resetFilters}
+            onClick={() => setParams({ ...initialParams, page: 1 })}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-white/10 hover:bg-white/20 text-xs font-medium text-neutral-200 transition-colors cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" />

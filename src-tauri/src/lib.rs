@@ -3,6 +3,7 @@ mod cache;
 mod commands;
 mod imdb;
 mod models;
+mod network_panel;
 mod storage;
 mod tmdb;
 #[cfg(windows)]
@@ -14,13 +15,17 @@ use crate::api::VsmovClient;
 use crate::imdb::ImdbRatingsStore;
 use crate::storage::UserStore;
 
-const IFRAME_PROGRESS_BRIDGE_JS: &str = r##"
+const IFRAME_PROGRESS_BRIDGE_JS: &str = concat!(
+    r##"
 (function() {
   if (window === window.top) return;
   if (window.__vsmovBridgeInstalled) return;
   window.__vsmovBridgeInstalled = true;
 
   if (/(^|\.)streamvsmov\.com$/.test(location.hostname)) {
+    if (location.pathname.startsWith("/video/")) {
+      try { configurePlaybackBuffer(); } catch (_) {}
+    }
     var playerStyle = new CSSStyleSheet();
     playerStyle.replaceSync(
       ".vsmov-player-brand, .jwplayer .jw-logo-button, .jwplayer .jw-logo { display: none !important; }" +
@@ -31,9 +36,76 @@ const IFRAME_PROGRESS_BRIDGE_JS: &str = r##"
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, playerStyle];
   }
 
+"##,
+    include_str!("hls_prefetch.js"),
+    r##"
+  function configurePlaybackBuffer() {
+    var configured = new WeakSet();
+    var prefetch = createHlsPrefetch();
+
+    // JW Player forwards pLoader to HLS.js, which passes the live controller config.
+    function VodPlaylistLoader(hlsConfig) {
+      var loader = new hlsConfig.loader(hlsConfig);
+      var load = loader.load;
+      loader.load = function(context, requestConfig, callbacks) {
+        var onSuccess = callbacks.onSuccess;
+        return load.call(this, context, requestConfig, { ...callbacks,
+          onSuccess: function(response, ...rest) {
+            if (typeof response.data === "string" &&
+                /^#EXT-X-(?:ENDLIST|PLAYLIST-TYPE:VOD)\s*$/m.test(response.data)) {
+              hlsConfig.maxBufferLength = 90;
+              hlsConfig.maxMaxBufferLength = 120;
+              hlsConfig.maxBufferSize = 48 * 1024 * 1024;
+              hlsConfig.backBufferLength = 15;
+              prefetch.registerPlaylist(hlsConfig, response.data, response.url || context.url);
+            }
+            return onSuccess.call(this, response, ...rest);
+          }
+        });
+      };
+      return loader;
+    }
+
+    function wrapFactory(factory) {
+      return new Proxy(factory, {
+        apply: function(target, receiver, args) {
+          var player = Reflect.apply(target, receiver, args);
+          if (!player || typeof player.setup !== "function" || configured.has(player)) return player;
+          var setup = player.setup;
+          player.setup = function(options, ...rest) {
+            if (options?.hlsjsConfig && !options.hlsjsConfig.pLoader) {
+              var hlsjsConfig = { ...options.hlsjsConfig, pLoader: VodPlaylistLoader };
+              if (!hlsjsConfig.fLoader) hlsjsConfig.fLoader = prefetch.fragmentLoader;
+              options = { ...options, hlsjsConfig };
+            }
+            return setup.call(this, options, ...rest);
+          };
+          configured.add(player);
+          return player;
+        }
+      });
+    }
+
+    if (typeof window.jwplayer === "function") {
+      window.jwplayer = wrapFactory(window.jwplayer);
+      return;
+    }
+    Object.defineProperty(window, "jwplayer", {
+      configurable: true,
+      enumerable: true,
+      set: function(factory) {
+        Object.defineProperty(window, "jwplayer", {
+          configurable: true,
+          enumerable: true,
+          writable: true,
+          value: typeof factory === "function" ? wrapFactory(factory) : factory
+        });
+      }
+    });
+  }
+
   var seekTarget = null;
-  var seekDone = false;
-  var seekAttempts = 0;
+  var lastSeekRequest = null;
   var lastEmitMs = 0;
   var attachedVideo = null;
   var jwFirstFrameBound = false;
@@ -151,61 +223,35 @@ const IFRAME_PROGRESS_BRIDGE_JS: &str = r##"
         jw.on("error", function() { postToHost({ type: "VSMOV_PLAYBACK_ERROR" }); });
         jw.on("firstFrame", function() {
           clearEmbedResumeStorage();
-          if (seekTarget !== null && !seekDone) {
-            setTimeout(applySeek, 50);
-          }
+          applySeek();
         });
       }
     } catch (_) {}
   }
 
   function applySeek() {
-    if (seekTarget === null || seekDone) return;
-    clearEmbedResumeStorage();
-    bindJwFirstFrame();
-    var video = attachedVideo || document.querySelector("video");
+    var video = attachedVideo;
+    if (seekTarget === null || !video || video.readyState < 2) return;
     var clamped = getClampedTarget(video);
-    if (clamped === null) return;
+    seekTarget = null;
+    if (Math.abs(video.currentTime - clamped) <= 2.5) return;
 
     if (typeof window.jwplayer === "function") {
       try {
         var jw = window.jwplayer();
         if (jw && typeof jw.seek === "function") {
           jw.seek(clamped);
+          return;
         }
       } catch (_) {}
     }
 
-    if (video && video.readyState >= 1) {
-      if (Math.abs(video.currentTime - clamped) <= 2.5) {
-        seekDone = true;
-        seekTarget = null;
-        return;
-      }
-      if (seekAttempts < 10) {
-        seekAttempts++;
-        try {
-          video.currentTime = clamped;
-        } catch (_) {}
-      }
-    }
+    try { video.currentTime = clamped; } catch (_) {}
   }
 
   function emitProgress(video, force) {
     if (!video || !isFinite(video.currentTime)) return;
-    if (seekTarget !== null && !seekDone) {
-      var clamped = getClampedTarget(video);
-      if (clamped !== null && Math.abs(video.currentTime - clamped) <= 2.5) {
-        seekDone = true;
-        seekTarget = null;
-      } else if (video.currentTime < 3 && seekAttempts < 8) {
-        applySeek();
-        return;
-      } else if (seekAttempts >= 8) {
-        seekDone = true;
-        seekTarget = null;
-      }
-    }
+    if (seekTarget !== null) return;
 
     var now = Date.now();
     if (!force && now - lastEmitMs < 1000) return;
@@ -254,11 +300,7 @@ const IFRAME_PROGRESS_BRIDGE_JS: &str = r##"
       video.addEventListener(evt, postPauseState);
     });
 
-    ["loadedmetadata", "loadeddata", "canplay", "playing"].forEach(function(evt) {
-      video.addEventListener(evt, function() {
-        if (seekTarget !== null && !seekDone) applySeek();
-      });
-    });
+    video.addEventListener("canplay", applySeek);
 
     video.addEventListener("timeupdate", function() {
       emitProgress(video, false);
@@ -275,9 +317,7 @@ const IFRAME_PROGRESS_BRIDGE_JS: &str = r##"
 
     postToHost({ type: "VSMOV_IFRAME_READY", href: location.href });
     postPauseState();
-    if (seekTarget !== null && !seekDone) {
-      applySeek();
-    }
+    applySeek();
   }
 
   function scanForVideo() {
@@ -323,11 +363,10 @@ const IFRAME_PROGRESS_BRIDGE_JS: &str = r##"
     }
     if (e.data.type !== "VSMOV_SEEK") return;
     var t = Number(e.data.time);
-    if (!isFinite(t) || t < 0) return;
+    if (!isFinite(t) || t < 0 || t === lastSeekRequest) return;
     clearEmbedResumeStorage();
+    lastSeekRequest = t;
     seekTarget = t;
-    seekDone = false;
-    seekAttempts = 0;
     scanForVideo();
     applySeek();
   });
@@ -356,11 +395,12 @@ const IFRAME_PROGRESS_BRIDGE_JS: &str = r##"
   setInterval(scanForVideo, 500);
   postToHost({ type: "VSMOV_IFRAME_READY", href: location.href });
 })();
-"##;
+"##
+);
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let builder = tauri::Builder::default();
+    let builder = tauri::Builder::default().plugin(tauri_plugin_updater::Builder::new().build());
     #[cfg(windows)]
     let builder = builder
         .manage(window_motion::MotionPreview::default())
@@ -368,12 +408,16 @@ pub fn run() {
     builder
         .manage(commands::PointerTracker::default())
         .manage(commands::MiniPlayerState::default())
+        .manage(network_panel::NetworkPanel::default())
         .on_window_event(|window, event| {
             if matches!(event, tauri::WindowEvent::Focused(false)) {
                 let _ = window.emit("vsmov-player-deactivated", ());
             }
             #[cfg(windows)]
-            if matches!(event, tauri::WindowEvent::Focused(_) | tauri::WindowEvent::Resized(_)) {
+            if matches!(
+                event,
+                tauri::WindowEvent::Focused(_) | tauri::WindowEvent::Resized(_)
+            ) {
                 update_webview_memory_target(window);
             }
         })
@@ -384,27 +428,31 @@ pub fn run() {
                 .expect("failed to resolve app data dir");
             let user_store = UserStore::load_or_create(&app_data_dir);
             #[cfg(windows)]
-            let splash = app.state::<window_motion::StartupLayer>().show(app.handle(), &user_store);
+            let splash = app
+                .state::<window_motion::StartupLayer>()
+                .show(app.handle(), &user_store);
             app.manage(VsmovClient::new().expect("failed to initialize HTTP client"));
             let imdb_store = ImdbRatingsStore::new(&app_data_dir);
             app.manage(user_store);
             app.manage(imdb_store);
 
             // Build main frameless window programmatically so we can block embed ad-popups.
-            let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                .title("VSMOV")
-                .inner_size(1280.0, 760.0)
-                .min_inner_size(960.0, 600.0)
-                .decorations(false)
-                .visible(false)
-                .background_color(tauri::window::Color(12, 11, 14, 255))
-                .center()
-                .initialization_script_for_all_frames(IFRAME_PROGRESS_BRIDGE_JS)
-                .on_new_window(|_url, _features| tauri::webview::NewWindowResponse::Deny)
-                .build()?;
+            let window =
+                WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+                    .title("VSMOV")
+                    .inner_size(1280.0, 760.0)
+                    .min_inner_size(960.0, 600.0)
+                    .decorations(false)
+                    .visible(false)
+                    .background_color(tauri::window::Color(12, 11, 14, 255))
+                    .center()
+                    .initialization_script_for_all_frames(IFRAME_PROGRESS_BRIDGE_JS)
+                    .on_new_window(|_url, _features| tauri::webview::NewWindowResponse::Deny)
+                    .build()?;
             #[cfg(windows)]
             if let Some(rect) = splash {
-                app.state::<window_motion::StartupLayer>().attach(&window, &rect);
+                app.state::<window_motion::StartupLayer>()
+                    .attach(&window, &rect);
             }
             #[cfg(not(windows))]
             let _ = window;
@@ -436,6 +484,8 @@ pub fn run() {
             commands::test_api_connection,
             commands::clear_cache,
             commands::set_player_pointer_tracking,
+            network_panel::set_network_capture,
+            network_panel::network_snapshot,
             commands::set_mini_player_mode,
             commands::prepare_window_motion,
             commands::set_player_fullscreen,
@@ -462,11 +512,17 @@ fn update_webview_memory_target(window: &tauri::Window) {
     };
     use windows::core::Interface;
 
-    let Some(webview) = window.app_handle().get_webview_window(window.label()) else { return };
+    let Some(webview) = window.app_handle().get_webview_window(window.label()) else {
+        return;
+    };
     let window = window.clone();
     let _ = webview.with_webview(move |webview| unsafe {
-        let Ok(core) = webview.controller().CoreWebView2() else { return };
-        let Ok(core) = core.cast::<ICoreWebView2_19>() else { return };
+        let Ok(core) = webview.controller().CoreWebView2() else {
+            return;
+        };
+        let Ok(core) = core.cast::<ICoreWebView2_19>() else {
+            return;
+        };
         let target = if window.is_minimized().unwrap_or(false) {
             COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
         } else {

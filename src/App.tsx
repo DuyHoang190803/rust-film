@@ -24,6 +24,7 @@ import {
   type I18nKey,
 } from "./i18n";
 import { Sidebar } from "./components/Sidebar";
+import { UpdateNotice } from "./components/UpdateNotice";
 import { TitleBar } from "./components/TitleBar";
 import { HeroBanner } from "./components/HeroBanner";
 import { HomeSkeleton } from "./components/HomeSkeleton";
@@ -52,6 +53,7 @@ const EMPTY_USER_DATA: UserData = {
 
 const KNOWN_HOME_SECTION_IDS = new Set([
   "latest",
+  "vietnam",
   "series",
   "single",
   "subteam",
@@ -629,7 +631,9 @@ export function App({ initialData }: { initialData?: UserData } = {}) {
                   onSeeAll={() =>
                     navigate({
                       name: "browse",
-                      title: sectionTitle,
+                      title: section.id === "vietnam"
+                        ? t("browse.title.country", { name: lang === "vi" ? "Việt Nam" : "Vietnam" })
+                        : sectionTitle,
                       params: {
                         kind: section.source_kind as BrowseKind,
                         slug: section.source_slug,
@@ -768,6 +772,7 @@ export function App({ initialData }: { initialData?: UserData } = {}) {
           <button type="button" onClick={() => setUndo(null)}>{t("titlebar.close")}</button>
         </div>
       )}
+      <UpdateNotice hidden={playing} />
       {/* Lightweight Toast */}
       {toastMessage && (
         <div className="fixed bottom-6 right-6 z-50 px-4 py-2.5 rounded-full glass-panel text-xs sm:text-sm font-medium text-white">

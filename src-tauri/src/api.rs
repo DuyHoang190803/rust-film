@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
+use futures_util::{stream, StreamExt, TryStreamExt};
 use reqwest::Client;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -8,15 +9,89 @@ use url::Url;
 
 use crate::cache::TtlCache;
 use crate::models::{
-    ApiTestResult, BrowseParams, EpisodeMeta, HomeSection, MovieDetail, PaginatedMovies,
+    ApiTestResult, BrowseParams, EpisodeMeta, HomeSection, MovieDetail, MovieSummary,
+    PaginatedMovies, Pagination,
     RawMovieDetailResponse, RawMovieListResponse, RawTaxonomyResponse, SeasonItem,
-    TaxonomiesBundle, TaxonomyItem,
+    TaxonomiesBundle, TaxonomyItem, STEEL_BALL_RUN_IMDB_ID,
 };
 use crate::storage::validate_and_normalize_base_url;
 
 const MOVIE_CACHE_TTL: Duration = Duration::from_secs(300); // 5 minutes
 const TAXONOMY_CACHE_TTL: Duration = Duration::from_secs(3600); // 60 minutes
 const TVMAZE_CACHE_TTL: Duration = Duration::from_secs(86400); // 24 hours
+pub const VIETNAM_HOME_ID: &str = "vietnam";
+
+fn browse_endpoint(params: &mut BrowseParams) -> Result<(String, Option<String>), String> {
+    let slug = params.slug.as_deref().unwrap_or("").trim();
+    let path = match params.kind.as_str() {
+        "catalog" | "latest" => "danh-sach".into(),
+        "list" => match slug {
+            "phim-bo" | "phim-le" => {
+                let list_type = if slug == "phim-bo" { "series" } else { "single" };
+                params.movie_type.get_or_insert_with(|| list_type.into());
+                "danh-sach".into()
+            }
+            "" => "danh-sach/subteam".into(),
+            _ => format!("danh-sach/{slug}"),
+        },
+        "genre" | "country" | "year" if !slug.is_empty() => {
+            let filter = match params.kind.as_str() {
+                "genre" => &mut params.category,
+                "country" => &mut params.country,
+                _ => &mut params.year,
+            };
+            *filter = Some(slug.into());
+            "danh-sach".into()
+        }
+        "code" if !slug.is_empty() => format!("code/{slug}"),
+        "genre" | "country" | "year" | "code" => return Err("Thiếu mã bộ lọc.".into()),
+        other => return Err(format!("Loại danh sách không hỗ trợ: {other}")),
+    };
+
+    let mut extra_category = None;
+    match params.movie_type.as_deref() {
+        Some("hoathinh") => params.movie_type = Some("animation".into()),
+        Some("tvshows") => {
+            params.movie_type = None;
+            let reality = "truyen-hinh-thuc-te";
+            extra_category = params.category.replace(reality.into()).filter(|value| value != reality);
+        }
+        _ => {}
+    }
+    Ok((path, extra_category))
+}
+
+fn matches_catalog_detail(
+    movie: &MovieDetail,
+    filters: &BrowseParams,
+    extra_category: Option<&str>,
+) -> bool {
+    let has_category = |slug| movie.categories.iter().any(|item| item.slug == slug);
+    let matches_year = filters.year.as_ref().is_none_or(|year| {
+        year.parse::<u32>().is_ok_and(|year| movie.year == Some(year))
+    });
+    let matches_country = filters.country.as_ref().is_none_or(|country| {
+        movie.countries.iter().any(|item| &item.slug == country)
+    });
+    matches_year
+        && matches_country
+        && filters.category.as_deref().is_none_or(has_category)
+        && extra_category.is_none_or(has_category)
+        && filters.movie_type.as_ref().is_none_or(|movie_type| movie.movie_type.as_ref() == Some(movie_type))
+        && filters.status.as_ref().is_none_or(|status| movie.status.as_ref() == Some(status))
+}
+
+fn ranked_vietnamese_movies(mut raw: RawMovieListResponse) -> PaginatedMovies {
+    let latest_year = raw.items.iter().filter_map(|item| item.year).max().unwrap_or(0);
+    raw.items.sort_by_key(|item| {
+        let year = item.year.unwrap_or(0);
+        let recent = year >= latest_year.saturating_sub(1);
+        let votes = item.tmdb.as_ref().and_then(|tmdb| tmdb.vote_count).unwrap_or(0);
+        std::cmp::Reverse((recent, votes, year))
+    });
+    raw.items.truncate(12);
+    PaginatedMovies::from(raw)
+}
 
 #[derive(Debug, Deserialize)]
 struct TvMazeShow {
@@ -35,6 +110,71 @@ struct TvMazeEpisode {
     number: Option<u32>,
     name: Option<String>,
     image: Option<TvMazeImage>,
+}
+
+fn episode_metadata(
+    episodes: Vec<TvMazeEpisode>,
+    season: u32,
+    steel_ball_run: bool,
+) -> Vec<EpisodeMeta> {
+    episodes
+        .into_iter()
+        .filter_map(|episode| {
+            let number = episode.number?;
+            let episode_number = if steel_ball_run {
+                // VSMOV numbers the first two TVmaze stages together as episodes 1–12.
+                match (episode.season, number) {
+                    (Some(1), 1) => 1,
+                    (Some(2), 1..=11) => number + 1,
+                    _ => return None,
+                }
+            } else if episode.season == Some(season) {
+                number
+            } else {
+                return None;
+            };
+            let title = episode.name.filter(|name| {
+                !name.trim().is_empty()
+                    && (!steel_ball_run || !name.eq_ignore_ascii_case(&format!("Episode {number}")))
+            });
+            let image_url = episode
+                .image
+                .and_then(|img| img.medium.or(img.original))
+                .filter(|url| !url.trim().is_empty());
+            Some(EpisodeMeta {
+                episode_number,
+                title,
+                image_url,
+            })
+        })
+        .collect()
+}
+
+fn supplement_steel_ball_run_stills(episodes: &mut Vec<EpisodeMeta>) {
+    // Episode stills from JoJo's official story guide, plus episode 12 from TheTVDB.
+    let stills = [
+        (6, "https://jojo-portal.com/wp-content/uploads/2026/10/img_sbr-ep06_01_jo9zk41-380x214.jpg"),
+        (7, "https://jojo-portal.com/wp-content/uploads/2026/10/img_sbr-ep07_01_49ncai3hn-380x214.jpg"),
+        (8, "https://jojo-portal.com/wp-content/uploads/2026/11/img_sbr-ep08_01_i3nx9wnnz-380x214.jpg"),
+        (9, "https://jojo-portal.com/wp-content/uploads/2026/11/img_sbr-ep09_01_km2jdj4nnu-380x214.jpg"),
+        (10, "https://jojo-portal.com/wp-content/uploads/2026/11/img_sbr-ep10_01_9qaaqsxr3-380x214.jpg"),
+        (11, "https://jojo-portal.com/wp-content/uploads/2026/11/img_sbr-ep11_01_j3nn2d9-380x214.jpg"),
+        (12, "https://artworks.thetvdb.com/banners/v4/episode/11872183/screencap/6b12c605bc3de.jpg"),
+    ];
+    for (episode_number, url) in stills {
+        if let Some(episode) = episodes
+            .iter_mut()
+            .find(|ep| ep.episode_number == episode_number)
+        {
+            episode.image_url.get_or_insert_with(|| url.to_string());
+        } else {
+            episodes.push(EpisodeMeta {
+                episode_number,
+                title: None,
+                image_url: Some(url.to_string()),
+            });
+        }
+    }
 }
 
 /// Strip trailing season indicators such as `"- Phần 6"`, `"(Phần 3)"`, `"- Season 2"`, `"Part 4"`.
@@ -204,9 +344,18 @@ impl VsmovClient {
         Ok(PaginatedMovies::from(raw))
     }
 
+    pub async fn fetch_vietnamese_hot(&self, base_url: &str) -> Result<PaginatedMovies, String> {
+        let url = Self::build_endpoint_url(base_url, "danh-sach", &[
+            ("country", "viet-nam"), ("status", "completed"), ("limit", "48"),
+        ])?;
+        let raw = self.fetch_cached(&url, MOVIE_CACHE_TTL).await?;
+        Ok(ranked_vietnamese_movies(raw))
+    }
+
     pub async fn get_home_sections(&self, base_url: &str) -> Result<Vec<HomeSection>, String> {
         let specs = [
             ("latest", "Phim Mới Cập Nhật", "latest", "phim-moi-cap-nhat", "danh-sach/phim-moi-cap-nhat"),
+            (VIETNAM_HOME_ID, "Phim Việt Đang Hot", "country", "viet-nam", ""),
             ("series", "Phim Bộ Đang Hot", "list", "phim-bo", "danh-sach/phim-bo"),
             ("single", "Phim Lẻ Tuyển Chọn", "list", "phim-le", "danh-sach/phim-le"),
             ("subteam", "Subteam Độc Quyền", "list", "subteam", "danh-sach/subteam"),
@@ -216,17 +365,18 @@ impl VsmovClient {
         ];
 
         let q = [("page", "1"), ("limit", "24")];
-        let (r0, r1, r2, r3, r4, r5, r6) = tokio::join!(
+        let (r0, r1, r2, r3, r4, r5, r6, r7) = tokio::join!(
             self.fetch_movie_list(base_url, specs[0].4, &[("page", "1")]),
-            self.fetch_movie_list(base_url, specs[1].4, &q),
+            self.fetch_vietnamese_hot(base_url),
             self.fetch_movie_list(base_url, specs[2].4, &q),
             self.fetch_movie_list(base_url, specs[3].4, &q),
             self.fetch_movie_list(base_url, specs[4].4, &q),
             self.fetch_movie_list(base_url, specs[5].4, &q),
             self.fetch_movie_list(base_url, specs[6].4, &q),
+            self.fetch_movie_list(base_url, specs[7].4, &q),
         );
 
-        let results = [r0, r1, r2, r3, r4, r5, r6];
+        let results = [r0, r1, r2, r3, r4, r5, r6, r7];
         let mut sections = Vec::new();
         let mut first_err: Option<String> = None;
 
@@ -289,65 +439,87 @@ impl VsmovClient {
     pub async fn browse_movies(
         &self,
         base_url: &str,
-        params: BrowseParams,
+        mut params: BrowseParams,
     ) -> Result<PaginatedMovies, String> {
-        let slug = params.slug.as_deref().unwrap_or("").trim();
-        let path = match params.kind.as_str() {
-            "latest" => "danh-sach/phim-moi-cap-nhat".to_string(),
-            "list" => {
-                let s = if slug.is_empty() { "subteam" } else { slug };
-                format!("danh-sach/{s}")
+        for filter in [&mut params.year, &mut params.country, &mut params.category, &mut params.movie_type, &mut params.status] {
+            if filter.as_ref().is_some_and(|value| value.trim().is_empty()) {
+                *filter = None;
             }
-            "genre" => {
-                if slug.is_empty() {
-                    return Err("Thiếu slug thể loại.".to_string());
+        }
+        let (path, extra_category) = browse_endpoint(&mut params)?;
+        let page = params.page.unwrap_or(1).max(1);
+        let limit = params.limit.unwrap_or(24).clamp(1, 48);
+        let filters = [
+            ("year", params.year.as_deref().unwrap_or("")),
+            ("country", params.country.as_deref().unwrap_or("")),
+            ("category", params.category.as_deref().unwrap_or("")),
+            ("type", params.movie_type.as_deref().unwrap_or("")),
+            ("status", params.status.as_deref().unwrap_or("")),
+        ];
+        let local_filter = path == "danh-sach/subteam" && filters.iter().any(|(_, value)| !value.is_empty());
+        if local_filter || extra_category.is_some() {
+            let mut key_filters = filters.to_vec();
+            key_filters.push(("extra_category", extra_category.as_deref().unwrap_or("")));
+            let key = format!("browse-filtered:{}", Self::build_endpoint_url(base_url, &path, &key_filters)?);
+            let cached = self.cache.get(&key).await;
+            let items = match cached.as_ref().and_then(|value| serde_json::from_slice::<Vec<MovieSummary>>(value).ok()) {
+                Some(items) => items,
+                None => {
+                    let upstream = if local_filter { &[][..] } else { &filters[..] };
+                    let items = self.filter_browse_collection(base_url, &path, upstream, &params, extra_category.as_deref()).await?;
+                    if let Ok(bytes) = serde_json::to_vec(&items) {
+                        self.cache.set(key, &bytes, MOVIE_CACHE_TTL).await;
+                    }
+                    items
                 }
-                format!("the-loai/{slug}")
-            }
-            "country" => {
-                if slug.is_empty() {
-                    return Err("Thiếu slug quốc gia.".to_string());
-                }
-                format!("quoc-gia/{slug}")
-            }
-            "year" => {
-                if slug.is_empty() {
-                    return Err("Thiếu năm phát hành.".to_string());
-                }
-                format!("nam/{slug}")
-            }
-            "code" => {
-                if slug.is_empty() {
-                    return Err("Thiếu mã code.".to_string());
-                }
-                format!("code/{slug}")
-            }
-            other => return Err(format!("Loại danh sách không hỗ trợ: {other}")),
-        };
+            };
+            let total_items = items.len() as u32;
+            return Ok(PaginatedMovies {
+                items: items.into_iter().skip(((page - 1) as usize).saturating_mul(limit as usize)).take(limit as usize).collect(),
+                pagination: Pagination { total_items, per_page: limit, current_page: page, total_pages: total_items.div_ceil(limit).max(1) },
+            });
+        }
 
-        let page_str = params.page.unwrap_or(1).max(1).to_string();
-        let limit_str = params.limit.unwrap_or(24).clamp(1, 48).to_string();
-        let year_str = params.year.unwrap_or_default();
-        let country_str = params.country.unwrap_or_default();
-        let category_str = params.category.unwrap_or_default();
-        let type_str = params.movie_type.unwrap_or_default();
-        let status_str = params.status.unwrap_or_default();
-
-        let query: Vec<(&str, &str)> = if params.kind == "latest" {
-            vec![("page", &page_str)]
-        } else {
-            vec![
-                ("page", &page_str),
-                ("limit", &limit_str),
-                ("year", &year_str),
-                ("country", &country_str),
-                ("category", &category_str),
-                ("type", &type_str),
-                ("status", &status_str),
-            ]
-        };
-
+        let page_str = page.to_string();
+        let limit_str = limit.to_string();
+        let mut query = vec![("page", page_str.as_str()), ("limit", limit_str.as_str())];
+        query.extend(filters);
         self.fetch_movie_list(base_url, &path, &query).await
+    }
+
+    // Subteam ignores query filters, and the catalog accepts only one category at a time.
+    async fn filter_browse_collection(
+        &self,
+        base_url: &str,
+        path: &str,
+        upstream: &[(&str, &str)],
+        filters: &BrowseParams,
+        extra_category: Option<&str>,
+    ) -> Result<Vec<MovieSummary>, String> {
+        let fetch_page = |page: u32| async move {
+            let page = page.to_string();
+            let mut query = vec![("page", page.as_str()), ("limit", "48")];
+            query.extend_from_slice(upstream);
+            self.fetch_movie_list(base_url, path, &query).await
+        };
+        let first = fetch_page(1).await?;
+        let total_pages = first.pagination.total_pages;
+        let mut items = first.items;
+        let rest = stream::iter((2..=total_pages).map(fetch_page))
+            .buffered(4)
+            .try_collect::<Vec<_>>()
+            .await?;
+        items.extend(rest.into_iter().flat_map(|page| page.items));
+        let mut seen = HashSet::new();
+        items.retain(|item| seen.insert(item.slug.clone()));
+        let matches = stream::iter(items.into_iter().map(|item| async move {
+            let detail = self.get_movie_detail(base_url, &item.slug).await?;
+            Ok::<_, String>(matches_catalog_detail(&detail, filters, extra_category).then_some(item))
+        }))
+        .buffered(6)
+        .try_collect::<Vec<_>>()
+        .await?;
+        Ok(matches.into_iter().flatten().collect())
     }
 
     pub async fn fetch_taxonomy(&self, base_url: &str, path: &str) -> Result<Vec<TaxonomyItem>, String> {
@@ -550,9 +722,11 @@ impl VsmovClient {
         origin_name: &str,
         season: Option<u32>,
     ) -> Vec<EpisodeMeta> {
+        let imdb_id = imdb_id.map(str::trim).filter(|s| !s.is_empty());
+        let steel_ball_run = imdb_id == Some(STEEL_BALL_RUN_IMDB_ID);
         let mut show_id: Option<u64> = None;
 
-        if let Some(imdb) = imdb_id.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(imdb) = imdb_id {
             if let Ok(url) = Url::parse_with_params(
                 "https://api.tvmaze.com/lookup/shows",
                 &[("imdb", imdb)],
@@ -563,7 +737,7 @@ impl VsmovClient {
             }
         }
 
-        if show_id.is_none() {
+        if show_id.is_none() && !steel_ball_run {
             let query = strip_season_suffix(origin_name);
             if query.len() >= 2 {
                 if let Ok(url) = Url::parse_with_params(
@@ -577,43 +751,121 @@ impl VsmovClient {
             }
         }
 
-        let Some(sid) = show_id else {
-            return Vec::new();
+        let mut episodes = if let Some(sid) = show_id {
+            let eps_url = format!("https://api.tvmaze.com/shows/{sid}/episodes");
+            let all_eps = self
+                .fetch_cached(&eps_url, TVMAZE_CACHE_TTL)
+                .await
+                .unwrap_or_default();
+            episode_metadata(all_eps, season.unwrap_or(1), steel_ball_run)
+        } else {
+            Vec::new()
         };
-
-        let eps_url = format!("https://api.tvmaze.com/shows/{sid}/episodes");
-        let Ok(all_eps) = self
-            .fetch_cached::<Vec<TvMazeEpisode>>(&eps_url, TVMAZE_CACHE_TTL)
-            .await
-        else {
-            return Vec::new();
-        };
-
-        let target_season = season.unwrap_or(1);
-        let has_target = all_eps.iter().any(|e| e.season == Some(target_season));
-
-        all_eps
-            .into_iter()
-            .filter(|e| !has_target || e.season == Some(target_season))
-            .filter_map(|e| {
-                let episode_number = e.number?;
-                let image_url = e
-                    .image
-                    .and_then(|img| img.medium.or(img.original))
-                    .filter(|s| !s.trim().is_empty());
-                Some(EpisodeMeta {
-                    episode_number,
-                    title: e.name.filter(|s| !s.trim().is_empty()),
-                    image_url,
-                })
-            })
-            .collect()
+        if steel_ball_run {
+            supplement_steel_ball_run_stills(&mut episodes);
+        }
+        episodes
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn browse_uses_catalog_with_all_selected_filters() {
+        let mut params = BrowseParams {
+            kind: "list".into(),
+            slug: Some("phim-bo".into()),
+            country: Some("an-do".into()),
+            category: Some("kinh-di".into()),
+            year: Some("2026".into()),
+            status: Some("completed".into()),
+            ..BrowseParams::default()
+        };
+        assert_eq!(browse_endpoint(&mut params).unwrap(), ("danh-sach".into(), None));
+        assert_eq!(params.movie_type.as_deref(), Some("series"));
+        assert_eq!(params.country.as_deref(), Some("an-do"));
+        assert_eq!(params.category.as_deref(), Some("kinh-di"));
+        assert_eq!(params.year.as_deref(), Some("2026"));
+        assert_eq!(params.status.as_deref(), Some("completed"));
+
+        params.kind = "country".into();
+        params.slug = Some("viet-nam".into());
+        params.movie_type = Some("tvshows".into());
+        assert_eq!(browse_endpoint(&mut params).unwrap(), ("danh-sach".into(), Some("kinh-di".into())));
+        assert_eq!(params.country.as_deref(), Some("viet-nam"));
+        assert_eq!(params.category.as_deref(), Some("truyen-hinh-thuc-te"));
+        assert!(params.movie_type.is_none());
+    }
+
+    #[test]
+    fn vietnamese_row_prioritizes_recent_movies_then_votes() {
+        let raw = serde_json::from_str(r#"{"items":[
+            {"slug":"older","year":2022,"tmdb":{"vote_count":200}},
+            {"slug":"newest","year":2026,"tmdb":{"vote_count":"5"}},
+            {"slug":"popular-recent","year":2025,"tmdb":{"vote_count":30}}
+        ]}"#).unwrap();
+        let ranked = ranked_vietnamese_movies(raw);
+        let slugs: Vec<_> = ranked.items.iter().map(|item| item.slug.as_str()).collect();
+        assert_eq!(slugs, ["popular-recent", "newest", "older"]);
+    }
+
+    #[test]
+    fn episode_metadata_uses_matching_season_or_steel_ball_run_stage() {
+        let stone_ocean = r#"[{"season":5,"number":1,"name":"Stone Ocean"}]"#;
+        assert!(episode_metadata(serde_json::from_str(stone_ocean).unwrap(), 6, false).is_empty());
+        let matching = episode_metadata(serde_json::from_str(stone_ocean).unwrap(), 5, false);
+        assert_eq!(matching[0].title.as_deref(), Some("Stone Ocean"));
+
+        let stages = serde_json::from_str(
+            r#"[
+            {"season":1,"number":1,"name":"STEEL BALL RUN"},
+            {"season":2,"number":1,"name":"The Sheriff's Request to Mountain Tim"},
+            {"season":2,"number":5,"name":"Gyro Zeppeli's Destiny","image":{"medium":"https://example.com/gyro.jpg"}},
+            {"season":2,"number":11,"name":"Episode 11"},
+            {"season":3,"number":1,"name":"TBA"}
+        ]"#,
+        )
+        .unwrap();
+        let mapped = episode_metadata(stages, 6, true);
+        assert_eq!(
+            mapped.iter().map(|ep| ep.episode_number).collect::<Vec<_>>(),
+            [1, 2, 6, 12]
+        );
+        assert_eq!(mapped[2].title.as_deref(), Some("Gyro Zeppeli's Destiny"));
+        assert_eq!(
+            mapped[2].image_url.as_deref(),
+            Some("https://example.com/gyro.jpg")
+        );
+        assert!(mapped[3].title.is_none());
+    }
+
+    #[test]
+    fn steel_ball_run_stills_fill_missing_images_and_episodes() {
+        let mut episodes = vec![
+            EpisodeMeta {
+                episode_number: 6,
+                title: Some("Gyro Zeppeli's Destiny".into()),
+                image_url: None,
+            },
+            EpisodeMeta {
+                episode_number: 7,
+                title: None,
+                image_url: Some("https://example.com/ep7.jpg".into()),
+            },
+        ];
+        supplement_steel_ball_run_stills(&mut episodes);
+        assert_eq!(episodes[0].title.as_deref(), Some("Gyro Zeppeli's Destiny"));
+        assert!(episodes[0].image_url.as_deref().unwrap().contains("ep06"));
+        assert_eq!(
+            episodes[1].image_url.as_deref(),
+            Some("https://example.com/ep7.jpg")
+        );
+        assert_eq!(episodes.len(), 7);
+        assert_eq!(episodes[6].episode_number, 12);
+        assert!(episodes[6].image_url.as_deref().unwrap().contains("11872183"));
+    }
 
     #[test]
     fn strips_and_extracts_season_numbers() {

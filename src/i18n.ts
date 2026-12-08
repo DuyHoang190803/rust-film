@@ -35,6 +35,7 @@ const vi = {
   // Home sections
   "home.continueWatching": "Tiếp tục xem",
   "home.section.latest": "Phim Mới Cập Nhật",
+  "home.section.vietnam": "Phim Việt Đang Hot",
   "home.section.series": "Phim Bộ Đang Hot",
   "home.section.single": "Phim Lẻ Tuyển Chọn",
   "home.section.subteam": "Subteam Độc Quyền",
@@ -82,13 +83,20 @@ const vi = {
   "common.nextPage": "Trang sau",
   "common.pageOf": "Trang {page} / {total}",
   "common.updating": "Đang cập nhật",
+  "update.available": "Có phiên bản VSMOV {version}",
+  "update.restart": "VSMOV sẽ mở lại sau khi cài đặt.",
+  "update.install": "Cập nhật",
+  "update.later": "Để sau",
+  "update.downloading": "Đang tải bản cập nhật…",
+  "update.installing": "Đang cài đặt và mở lại VSMOV…",
+  "update.failed": "Không thể cập nhật. Hãy thử lại.",
 
   // Browse page
   "browse.errorLoad": "Không tải được danh sách phim.",
   "browse.summary": "{count} phim · Trang {page}/{total}",
   "browse.resetFilters": "Đặt lại bộ lọc",
   "browse.filters": "Bộ lọc:",
-  "browse.list.byTaxonomy": "Theo thể loại / quốc gia",
+  "browse.list.byTaxonomy": "Tất cả phim",
   "browse.list.latest": "Mới cập nhật",
   "browse.list.series": "Phim bộ",
   "browse.list.movies": "Phim lẻ",
@@ -100,7 +108,7 @@ const vi = {
   "browse.format.single": "Phim lẻ",
   "browse.format.series": "Phim bộ",
   "browse.format.anime": "Hoạt hình",
-  "browse.format.tvshows": "TV Shows",
+  "browse.format.tvshows": "Truyền hình thực tế",
   "browse.allStatus": "Mọi trạng thái",
   "browse.status.completed": "Hoàn tất",
   "browse.status.ongoing": "Đang chiếu",
@@ -363,6 +371,7 @@ const en: Record<I18nKey, string> = {
   // Home sections
   "home.continueWatching": "Continue Watching",
   "home.section.latest": "Latest Releases",
+  "home.section.vietnam": "Trending Vietnamese Titles",
   "home.section.series": "Trending TV Series",
   "home.section.single": "Featured Movies",
   "home.section.subteam": "Exclusive Subteam",
@@ -410,13 +419,20 @@ const en: Record<I18nKey, string> = {
   "common.nextPage": "Next",
   "common.pageOf": "Page {page} / {total}",
   "common.updating": "Updating",
+  "update.available": "VSMOV {version} is available",
+  "update.restart": "VSMOV will reopen after installation.",
+  "update.install": "Update",
+  "update.later": "Later",
+  "update.downloading": "Downloading the update…",
+  "update.installing": "Installing the update and reopening VSMOV…",
+  "update.failed": "Couldn't install the update. Please try again.",
 
   // Browse page
   "browse.errorLoad": "Failed to load movie list.",
   "browse.summary": "{count} titles · Page {page}/{total}",
   "browse.resetFilters": "Reset filters",
   "browse.filters": "Filters:",
-  "browse.list.byTaxonomy": "By genre / country",
+  "browse.list.byTaxonomy": "All titles",
   "browse.list.latest": "Latest updates",
   "browse.list.series": "TV Series",
   "browse.list.movies": "Movies",
@@ -428,7 +444,7 @@ const en: Record<I18nKey, string> = {
   "browse.format.single": "Movies",
   "browse.format.series": "TV Series",
   "browse.format.anime": "Animation",
-  "browse.format.tvshows": "TV Shows",
+  "browse.format.tvshows": "Reality TV",
   "browse.allStatus": "All statuses",
   "browse.status.completed": "Completed",
   "browse.status.ongoing": "Ongoing",
@@ -688,8 +704,16 @@ export function displayTitle(
   name: string,
   originName?: string | null,
 ): { primary: string; secondary: string | null } {
-  const cleanName = name.trim();
   const cleanOrigin = (originName ?? "").trim();
+  let cleanName = name.trim();
+  switch (cleanOrigin.toLowerCase()) {
+    case "jojo's bizarre adventure - steel ball run":
+      cleanName = "Cuộc Phiêu Lưu Kì Lạ Của JoJo - Steel Ball Run (Phần 7)";
+      break;
+    case "jojo's bizarre adventure - stone ocean":
+      cleanName = "Cuộc Phiêu Lưu Kì Lạ Của JoJo - Stone Ocean (Phần 6)";
+      break;
+  }
   if (lang === "en") {
     const primary = cleanOrigin || cleanName;
     const secondary = cleanName && cleanName !== primary ? cleanName : null;

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
+  Activity,
   ArrowLeft,
   ChevronLeft,
   ChevronRight,
@@ -23,7 +24,9 @@ import {
   Square,
   X,
 } from "lucide-react";
+import { CatalogImage } from "./CatalogImage";
 import { GlassSelect } from "./GlassSelect";
+import { NetworkPanel, usePlayerNetworkCapture } from "./NetworkPanel";
 import {
   formatTimestamp,
   parseEpisodeNumber,
@@ -98,6 +101,7 @@ export function VideoPlayerModal({
   const [serverIndex, setServerIndex] = useState(0);
   const [episodeIndex, setEpisodeIndex] = useState(0);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [networkOpen, setNetworkOpen] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(true);
   const [pointerInside, setPointerInside] = useState(false);
   const [pausedEmbed, setPausedEmbed] = useState<string | null>(null);
@@ -113,6 +117,7 @@ export function VideoPlayerModal({
   const [showPlayerOptions, setShowPlayerOptions] = useState(false);
   const [sceneDraft, setSceneDraft] = useState<{ time: number; note: string } | null>(null);
   const drawerButton = useRef<HTMLButtonElement>(null);
+  const networkButton = useRef<HTMLButtonElement>(null);
   const drawerClose = useRef<HTMLButtonElement>(null);
   const escapeRef = useRef<() => void>(() => {});
   const fullscreenRef = useRef<() => void>(() => {});
@@ -123,6 +128,9 @@ export function VideoPlayerModal({
   const [switchingSeason, setSwitchingSeason] = useState(false);
   const [playbackError, setPlaybackError] = useState(false);
   const [sourceAttempt, setSourceAttempt] = useState(0);
+  const networkVisible = networkOpen && !isMiniPlayer;
+  const captureError = usePlayerNetworkCapture(Boolean(session));
+  const sidePanelVisible = drawerOpen || networkVisible;
 
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const idleTimerRef = useRef<number | null>(null);
@@ -160,13 +168,13 @@ export function VideoPlayerModal({
 
   const scheduleHideBar = useCallback(() => {
     clearHideTimer();
-    if (drawerOpen || barHoveredRef.current) return;
+    if (sidePanelVisible || barHoveredRef.current) return;
     idleTimerRef.current = window.setTimeout(() => {
       if (!barHoveredRef.current) {
         setControlsVisible(false);
       }
     }, CONTROLS_HIDE_DELAY_MS);
-  }, [clearHideTimer, drawerOpen]);
+  }, [clearHideTimer, sidePanelVisible]);
 
   const handlePointerActivity = useCallback(() => {
     setControlsVisible(true);
@@ -619,13 +627,17 @@ export function VideoPlayerModal({
 
   useEffect(() => {
     if (!session) return;
-    if (drawerOpen) {
+    if (sidePanelVisible) {
       clearHideTimer();
       setControlsVisible(true);
     } else {
       scheduleHideBar();
     }
-  }, [session, drawerOpen, clearHideTimer, scheduleHideBar]);
+  }, [session, sidePanelVisible, clearHideTimer, scheduleHideBar]);
+
+  useEffect(() => {
+    if (isMiniPlayer || !session) setNetworkOpen(false);
+  }, [isMiniPlayer, session]);
 
   const toggleFullscreen = useCallback(async () => {
     if (transitionRef.current) return;
@@ -670,6 +682,11 @@ export function VideoPlayerModal({
     window.requestAnimationFrame(() => drawerButton.current?.focus({preventScroll:true}));
   }, []);
 
+  const closeNetwork = () => {
+    setNetworkOpen(false);
+    window.requestAnimationFrame(() => networkButton.current?.focus({ preventScroll: true }));
+  };
+
   useEffect(() => {
     if (drawerOpen) drawerClose.current?.focus();
   }, [drawerOpen]);
@@ -678,6 +695,7 @@ export function VideoPlayerModal({
     if (sceneDraft) setSceneDraft(null);
     else if (showPlayerOptions) setShowPlayerOptions(false);
     else if (drawerOpen) closeDrawer();
+    else if (networkVisible) closeNetwork();
     else if (isMiniPlayer) void toggleMiniPlayer();
     else if (isFullscreen) void toggleFullscreen();
     else void handleClose();
@@ -692,7 +710,7 @@ export function VideoPlayerModal({
       } else if (event.key === "F11") {
         event.preventDefault();
         void toggleFullscreen();
-      } else if (!drawerOpen && !event.defaultPrevented && !event.ctrlKey && !event.altKey && !event.metaKey &&
+      } else if (!sidePanelVisible && !event.defaultPrevented && !event.ctrlKey && !event.altKey && !event.metaKey &&
         !(event.target instanceof Element && event.target.closest("button, input, select, textarea, [contenteditable]"))) {
         const key = event.key.toLowerCase();
         const action = key === " " ? "toggle" : key === "m" ? "mute" : key === "arrowleft" ? "back" : key === "arrowright" ? "forward" : null;
@@ -704,7 +722,7 @@ export function VideoPlayerModal({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [session, drawerOpen, toggleFullscreen, sendPlaybackCommand]);
+  }, [session, sidePanelVisible, toggleFullscreen, sendPlaybackCommand]);
 
   if (!session || !activeServer || !activeEpisode) return null;
 
@@ -868,7 +886,7 @@ export function VideoPlayerModal({
             scheduleHideBar();
           }}
           className={`fixed top-3 left-4 right-4 z-30 px-4 py-2.5 rounded-2xl bg-[#141218]/82 backdrop-blur-md border border-white/[0.12] shadow-[0_14px_42px_rgba(0,0,0,0.65)] flex items-center justify-between gap-4 transition-all duration-300 ${
-            controlsVisible || drawerOpen
+            controlsVisible || sidePanelVisible
               ? "opacity-100 translate-y-0 pointer-events-auto"
               : "opacity-0 -translate-y-3 pointer-events-none"
           }`}
@@ -970,7 +988,13 @@ export function VideoPlayerModal({
             type="button"
             ref={drawerButton}
             aria-expanded={drawerOpen}
-            onClick={() => drawerOpen ? closeDrawer() : setDrawerOpen(true)}
+            onClick={() => {
+              if (drawerOpen) closeDrawer();
+              else {
+                setNetworkOpen(false);
+                setDrawerOpen(true);
+              }
+            }}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
               drawerOpen
                 ? "bg-[#E50914] text-white"
@@ -979,6 +1003,22 @@ export function VideoPlayerModal({
           >
             <ListVideo className="w-4 h-4" />
             <span className="hidden sm:inline">{t("player.episodeList")}</span>
+          </button>
+
+          <button type="button" ref={networkButton} aria-expanded={networkVisible}
+            title={lang === "vi" ? "Bảng Mạng" : "Network panel"}
+            aria-label={lang === "vi" ? "Bảng Mạng" : "Network panel"}
+            className="inline-flex items-center gap-1.5 rounded-lg glass-pill px-2.5 py-2 text-xs font-semibold aria-expanded:bg-[#692932]"
+            onClick={() => {
+              if (networkVisible) closeNetwork();
+              else {
+                setDrawerOpen(false);
+                setShowPlayerOptions(false);
+                setNetworkOpen(true);
+              }
+            }}>
+            <Activity className="size-4" />
+            <span className="hidden lg:inline">{lang === "vi" ? "Mạng" : "Network"}</span>
           </button>
 
           {/* Mini-Player (PiP with real subtitles) Toggle */}
@@ -1157,7 +1197,8 @@ export function VideoPlayerModal({
           </button>}
         </div>
       </div>}
-      <div className="w-full h-full bg-black relative">
+      <div className="flex h-full w-full bg-black">
+        <div className="relative h-full min-w-0 flex-1">
         <iframe
           ref={iframeRef}
           key={`${activeEpisode.link_embed}:${sourceAttempt}`}
@@ -1172,6 +1213,8 @@ export function VideoPlayerModal({
           referrerPolicy="no-referrer"
           allow="autoplay; encrypted-media; picture-in-picture"
         />
+        </div>
+        {networkVisible && <NetworkPanel captureError={captureError} onClose={closeNetwork} />}
       </div>
 
       {/* Slide-over Episode & Server Drawer with Thumbnail Previews (matching reference Image 9) */}
@@ -1274,8 +1317,9 @@ export function VideoPlayerModal({
                   {/* 16:9 Preview Thumbnail */}
                   <div className="relative w-28 aspect-video rounded-lg overflow-hidden bg-[#1e1a24] shrink-0">
                     {thumbSrc ? (
-                      <img
+                      <CatalogImage
                         src={thumbSrc}
+                        fallbackSrc={fallbackThumb}
                         alt={epLabel}
                         loading="lazy"
                         decoding="async"

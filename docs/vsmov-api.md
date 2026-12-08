@@ -1,6 +1,6 @@
 # VSMOV Public API Documentation
 
-Agent-ready specification of the VSMOV REST API, including **all 13 endpoints**, **live-verified JSON schemas**, and **required deserialization quirks**.
+Specification of the VSMOV REST API used by the desktop app, including live-verified JSON schemas and deserialization quirks.
 
 - **Default Base URL:** `https://vsmov.com/api` *(configurable by the user in Settings; never hardcode)*
 - **Protocol:** HTTPS (`GET` only)
@@ -14,21 +14,22 @@ Agent-ready specification of the VSMOV REST API, including **all 13 endpoints**,
 | Group | Method | Path | Required Params | Optional Query Params | Notes |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Home** | `GET` | `/danh-sach/phim-moi-cap-nhat` | — | `page` (default `1`) | Latest updated movies |
-| **List** | `GET` | `/danh-sach/{slug}` | `slug` (path) | `page`, `limit` (default `24`), `year`, `country`, `category`, `type`, `status` | Valid slugs: `phim-bo`, `phim-le`, `subteam` (`hoat-hinh` returns 404!) |
+| **Catalog filters** | `GET` | `/danh-sach` | — | `page`, `limit` (default `24`), `year`, `country`, `category`, `type`, `status` | Applies combined filters and returns their pagination |
+| **Named list** | `GET` | `/danh-sach/{slug}` | `slug` (path) | `page` | `phim-bo`, `phim-le`, and `subteam` ignore secondary filters. `hoat-hinh` returns 404. |
 | **Search** | `GET` | `/tim-kiem` | `keyword` (query) | `page`, `limit` | Keyword movie search |
 | **Genres** | `GET` | `/the-loai` | — | — | List all genres |
-| **Genre Filter** | `GET` | `/the-loai/{slug}` | `slug` (path) | `page`, `limit`, `year`, `country`, `type`, `status` | Use `/the-loai/hoat-hinh` for Animation |
+| **Genre list** | `GET` | `/the-loai/{slug}` | `slug` (path) | `page`, `limit` | Use `/the-loai/hoat-hinh` for Animation |
 | **Countries** | `GET` | `/quoc-gia` | — | — | List all countries |
-| **Country Filter** | `GET` | `/quoc-gia/{slug}` | `slug` (path) | `page`, `limit`, `year`, `type`, `status` | e.g., `han-quoc`, `nhat-ban`, `trung-quoc` |
+| **Country list** | `GET` | `/quoc-gia/{slug}` | `slug` (path) | `page`, `limit` | e.g., `viet-nam`, `han-quoc`, `nhat-ban` |
 | **Years** | `GET` | `/nam` | — | — | List all release years |
-| **Year Filter** | `GET` | `/nam/{year}` | `year` (path) | `page`, `limit`, `type`, `status` | e.g., `2025`, `2024` |
+| **Year list** | `GET` | `/nam/{year}` | `year` (path) | `page`, `limit` | e.g., `2025`, `2024` |
 | **Codes (Showtimes)** | `GET` | `/code` | — | — | **Heavy (~465KB)** — fetch on demand only |
 | **Code Filter** | `GET` | `/code/{code}` | `code` (path) | `page`, `limit`, `year`, `country`, `category`, `type`, `status` | e.g., `netflix-2024` |
 | **Movie Detail** | `GET` | `/phim/{slug}` | `slug` (path) | — | Full movie metadata + `episodes[]` |
 | **Actors** | `GET` | `/dien-vien` | — | — | **Very heavy (multi-MB)** — fetch on demand only |
 
 ### Shared Enum Values
-- `type`: `single` | `series` | `hoathinh` | `tvshows`
+- `type`: `single` | `series` | `animation`. Use `category=truyen-hinh-thuc-te` for reality TV. The broader animation category is `hoat-hinh`.
 - `status`: `trailer` | `ongoing` | `completed`
 
 ---
@@ -38,7 +39,7 @@ Agent-ready specification of the VSMOV REST API, including **all 13 endpoints**,
 > **Important:** Live responses differ from the simplified examples shown on `vsmov.com/api-document`. There are **3 distinct JSON envelopes**.
 
 ### Envelope A — Movie Lists & Filters
-Applies to: `/danh-sach/phim-moi-cap-nhat`, `/danh-sach/{slug}`, `/tim-kiem`, `/the-loai/{slug}`, `/quoc-gia/{slug}`, `/nam/{year}`, `/code/{code}`.
+Applies to: `/danh-sach`, `/danh-sach/phim-moi-cap-nhat`, `/danh-sach/{slug}`, `/tim-kiem`, `/the-loai/{slug}`, `/quoc-gia/{slug}`, `/nam/{year}`, `/code/{code}`.
 
 ```json
 {

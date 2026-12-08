@@ -104,7 +104,7 @@ export interface HomeSection {
   items: MovieSummary[];
 }
 
-export type BrowseKind = "latest" | "list" | "genre" | "country" | "year" | "code";
+export type BrowseKind = "catalog" | "latest" | "list" | "genre" | "country" | "year" | "code";
 
 export interface BrowseParams {
   kind: BrowseKind;

@@ -97,6 +97,8 @@ pub struct RawTmdb {
     pub season: Option<u32>,
     #[serde(default, deserialize_with = "deserialize_opt_string")]
     pub vote_average: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_u32_flexible")]
+    pub vote_count: Option<u32>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -377,7 +379,7 @@ pub struct HomeSection {
     pub items: Vec<MovieSummary>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct BrowseParams {
     pub kind: String,
     pub slug: Option<String>,
@@ -570,6 +572,19 @@ fn parse_vote(tmdb: &Option<RawTmdb>) -> (Option<String>, Option<String>, Option
     }
 }
 
+pub(crate) const STEEL_BALL_RUN_IMDB_ID: &str = "tt38268282";
+
+fn catalog_imdb_id(origin_name: &str, imdb: Option<RawImdb>) -> Option<String> {
+    // The catalog reuses the 2012 series IMDb ID for Steel Ball Run.
+    if origin_name
+        .trim()
+        .eq_ignore_ascii_case("JoJo's Bizarre Adventure - STEEL BALL RUN")
+    {
+        return Some(STEEL_BALL_RUN_IMDB_ID.to_string());
+    }
+    imdb.and_then(|entry| entry.id)
+}
+
 impl From<RawMovieListResponse> for PaginatedMovies {
     fn from(raw: RawMovieListResponse) -> Self {
         let path_image = raw.path_image.as_deref();
@@ -578,7 +593,7 @@ impl From<RawMovieListResponse> for PaginatedMovies {
             .into_iter()
             .map(|item| {
                 let (tmdb_type, tmdb_id, tmdb_season, vote_average) = parse_vote(&item.tmdb);
-                let imdb_id = item.imdb.and_then(|i| i.id);
+                let imdb_id = catalog_imdb_id(&item.origin_name, item.imdb);
                 MovieSummary {
                     id: item.id,
                     name: item.name,
@@ -631,7 +646,7 @@ impl From<RawMovieDetailResponse> for MovieDetail {
     fn from(raw: RawMovieDetailResponse) -> Self {
         let m = raw.movie;
         let (_, tmdb_id, tmdb_season, vote_average) = parse_vote(&m.tmdb);
-        let imdb_id = m.imdb.and_then(|i| i.id);
+        let imdb_id = catalog_imdb_id(&m.origin_name, m.imdb);
         let episodes = raw
             .episodes
             .into_iter()
@@ -697,6 +712,23 @@ impl From<RawMovieDetailResponse> for MovieDetail {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn steel_ball_run_uses_its_own_imdb_id() {
+        let old_id = || {
+            Some(RawImdb {
+                id: Some("tt2359704".to_string()),
+            })
+        };
+        assert_eq!(
+            catalog_imdb_id("JoJo's Bizarre Adventure - STEEL BALL RUN", old_id()).as_deref(),
+            Some("tt38268282")
+        );
+        assert_eq!(
+            catalog_imdb_id("JoJo's Bizarre Adventure - STONE OCEAN", old_id()).as_deref(),
+            Some("tt2359704")
+        );
+    }
 
     #[test]
     fn parses_list_with_empty_object_poster_and_stringified_per_page() {
