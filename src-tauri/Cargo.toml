@@ -1,6 +1,6 @@
 [package]
 name = "vsmov-desktop"
-version = "0.1.3"
+version = "0.1.4"
 description = "Netflix-style Windows movie player powered by VSMOV API"
 authors = ["VSMOV Desktop"]
 edition = "2021"

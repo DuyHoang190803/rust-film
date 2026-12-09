@@ -1,6 +1,6 @@
   function createHlsPrefetch() {
-    const maxParallel = 10;
-    const maxBytes = 48 * 1024 * 1024;
+    const maxParallel = 20;
+    const maxBytes = 180_000_000;
     const pools = new WeakMap();
     let activePool;
 
