@@ -707,9 +707,9 @@ export function VideoPlayerModal({
       if (event.key === "Escape" && !event.defaultPrevented && !event.repeat) {
         event.preventDefault();
         escapeRef.current();
-      } else if (event.key === "F11") {
+      } else if (event.key === "F11" && !event.defaultPrevented) {
         event.preventDefault();
-        void toggleFullscreen();
+        if (!event.repeat) void toggleFullscreen();
       } else if (!sidePanelVisible && !event.defaultPrevented && !event.ctrlKey && !event.altKey && !event.metaKey &&
         !(event.target instanceof Element && event.target.closest("button, input, select, textarea, [contenteditable]"))) {
         const key = event.key.toLowerCase();
@@ -1042,6 +1042,7 @@ export function VideoPlayerModal({
             onClick={toggleFullscreen}
             className="p-2 rounded-lg bg-white/15 hover:bg-white/25 text-white transition-colors cursor-pointer"
             title={t("player.fullscreenTitle")}
+            aria-pressed={isFullscreen}
           >
             {isFullscreen ? (
               <Minimize className="w-4 h-4" />

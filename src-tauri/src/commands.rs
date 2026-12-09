@@ -453,11 +453,32 @@ fn motion_enabled() -> bool {
 enum WindowLanding {
     Restored,
     Maximized,
+    Fullscreen { from_mini: bool },
 }
 
 impl WindowLanding {
     fn apply(self, window: &tauri::WebviewWindow, rect: &MiniRect) -> Result<(), String> {
+        if !matches!(self, Self::Fullscreen { .. }) && window.is_fullscreen().map_err(|error| error.to_string())? {
+            window.set_fullscreen(false).map_err(|error| error.to_string())?;
+        }
         match self {
+            Self::Fullscreen { from_mini } => {
+                // Windows keeps a maximized window inside the work area, including during a fullscreen style change.
+                if window.is_maximized().map_err(|error| error.to_string())? {
+                    window.unmaximize().map_err(|error| error.to_string())?;
+                }
+                if from_mini {
+                    // On Windows, setting a minimum size also resizes and unmaximizes the window.
+                    window.set_min_size(Some(tauri::LogicalSize::new(960.0, 600.0)))
+                        .map_err(|error| error.to_string())?;
+                }
+                window.set_always_on_top(false).map_err(|error| error.to_string())?;
+                let monitor_position = tauri::PhysicalPosition::new(
+                    f64::from(rect.x) + f64::from(rect.width) / 2.0,
+                    f64::from(rect.y) + f64::from(rect.height) / 2.0,
+                );
+                window.set_fullscreen_on_monitor(monitor_position).map_err(|error| error.to_string())
+            }
             Self::Maximized => {
                 if window.current_monitor().ok().flatten().and_then(|monitor| monitor.name().cloned()) != rect.monitor {
                     set_window_rect(window, rect, false);
@@ -580,7 +601,7 @@ pub async fn set_mini_player_mode(enabled: bool, reduced_motion: bool, window: t
     let store = window.state::<UserStore>();
     let from = window_rect(&window).ok_or_else(|| "Cannot read window geometry".to_string())?;
     if enabled {
-        let previous_fullscreen = state.fullscreen.lock().unwrap().take();
+        let previous_fullscreen = state.fullscreen.lock().unwrap().clone();
         let was_maximized = window.is_maximized().unwrap_or(false);
         let previous = previous_fullscreen.unwrap_or_else(|| SavedWindowGeometry { was_maximized, rect: from.clone() });
         let _ = window.set_min_size(Some(tauri::LogicalSize::new(360.0, 202.0)));
@@ -601,8 +622,9 @@ pub async fn set_mini_player_mode(enabled: bool, reduced_motion: bool, window: t
             target
         });
         if let Some(monitor) = &monitor { fit_mini(&mut target, monitor, false); }
-        *state.saved.lock().unwrap() = Some(previous);
         animate_window(&window, &from, &target, reduced_motion, MotionKind::Mini, WindowLanding::Restored).await?;
+        *state.saved.lock().unwrap() = Some(previous);
+        state.fullscreen.lock().unwrap().take();
         window.set_always_on_top(store.workspace_value("mini.pinned").unwrap_or(true)).map_err(|e| e.to_string())?;
     } else {
         let previous = state.saved.lock().unwrap().take().unwrap();
@@ -627,15 +649,6 @@ fn display_rect(window: &tauri::WebviewWindow, fullscreen: bool) -> Result<MiniR
         monitor: monitor.name().cloned(), scale: monitor.scale_factor() })
 }
 
-fn keep_normal_z_order(window: &tauri::WebviewWindow) {
-    let _ = window.set_always_on_top(false);
-    #[cfg(windows)]
-    if let Ok(hwnd) = window.hwnd() {
-        // HWND_NOTOPMOST plus NOMOVE, NOSIZE and NOACTIVATE.
-        unsafe { SetWindowPos(hwnd.0 as isize, -2, 0, 0, 0, 0, 0x0013 | 0x4000); }
-    }
-}
-
 #[tauri::command]
 pub async fn set_player_fullscreen(enabled: bool, reduced_motion: bool, window: tauri::WebviewWindow) -> Result<bool, String> {
     let state = window.state::<MiniPlayerState>();
@@ -645,20 +658,21 @@ pub async fn set_player_fullscreen(enabled: bool, reduced_motion: bool, window: 
     if enabled {
         let target = display_rect(&window, true)?;
         let was_maximized = window.is_maximized().unwrap_or(false);
-        let previous_mini = state.saved.lock().unwrap().take();
-        if previous_mini.is_some() {
+        let previous_mini = state.saved.lock().unwrap().clone();
+        let landing = WindowLanding::Fullscreen { from_mini: previous_mini.is_some() };
+        let previous = previous_mini
+            .unwrap_or_else(|| SavedWindowGeometry { was_maximized, rect: from.clone() });
+        animate_window(&window, &from, &target, reduced_motion, MotionKind::Fullscreen, landing).await?;
+        *state.fullscreen.lock().unwrap() = Some(previous);
+        if state.saved.lock().unwrap().take().is_some() {
             let _ = window.state::<UserStore>().save_workspace([("mini.geometry".into(), serde_json::json!(from))].into());
         }
-        let previous = previous_mini.unwrap_or_else(|| SavedWindowGeometry { was_maximized, rect: from.clone() });
-        *state.fullscreen.lock().unwrap() = Some(previous);
-        animate_window(&window, &from, &target, reduced_motion, MotionKind::Fullscreen, WindowLanding::Restored).await?;
-        keep_normal_z_order(&window);
     } else {
-        let previous = state.fullscreen.lock().unwrap().take().unwrap();
+        let previous = state.fullscreen.lock().unwrap().clone().unwrap();
         let landing = if previous.was_maximized { WindowLanding::Maximized } else { WindowLanding::Restored };
         let target = restore_rect(&window, previous.rect);
         animate_window(&window, &from, &target, reduced_motion, MotionKind::Fullscreen, landing).await?;
-        let _ = window.set_min_size(Some(tauri::LogicalSize::new(960.0, 600.0)));
+        state.fullscreen.lock().unwrap().take();
     }
     Ok(enabled)
 }

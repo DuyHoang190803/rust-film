@@ -142,12 +142,12 @@ const IFRAME_PROGRESS_BRIDGE_JS: &str = concat!(
   }, true);
 
   window.addEventListener("keydown", function(e) {
-    if (!e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey &&
+    if (!e.ctrlKey && !e.altKey && !e.metaKey &&
         (e.key === "F11" || (e.key.toLowerCase() === "f" &&
          !(e.target instanceof Element && e.target.closest("input, textarea, select, [contenteditable]"))))) {
       e.preventDefault();
       e.stopImmediatePropagation();
-      requestHostFullscreen();
+      if (!e.repeat) requestHostFullscreen();
       return;
     }
     if (e.key !== "Escape" || e.repeat || document.fullscreenElement) return;
